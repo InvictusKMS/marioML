@@ -1,7 +1,8 @@
-"""One directory per attempt, with a time series and a bounded frame stack."""
+"""One directory per attempt, with telemetry, video and the latest frame stack."""
 
 import csv
 import json
+import sys
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import asdict, fields
@@ -12,6 +13,8 @@ import cv2
 import numpy as np
 
 from mario_ai.perception.tracking import DistanceTracker, GameState
+
+VIDEO_CODECS = {"mkv": "FFV1", "mp4": "mp4v"}
 
 REASONS = {
     "running": "Идёт запись",
@@ -33,13 +36,17 @@ def write_png(path: Path, image: np.ndarray):
 
 
 class RunLog:
-    def __init__(self, root: Path, stack_size: int, now: float):
+    def __init__(self, root: Path, stack_size: int, now: float, fps: int, video: str):
         started = datetime.now().astimezone()
         self.started_at = started.isoformat(timespec="milliseconds")
         self.directory = root / started.strftime("%Y-%m-%d_%H-%M-%S_%f")
         self.frames_dir = self.directory / "frames"
         self.frames_dir.mkdir(parents=True)
         self.frames = deque(maxlen=stack_size)
+        self.fps = fps
+        self.codec = VIDEO_CODECS.get(video)
+        self.video_path = self.directory / f"run.{video}" if self.codec else None
+        self.writer: cv2.VideoWriter | None = None
         self.tracker = DistanceTracker()
         self.start = now
         self.elapsed = 0.0
@@ -63,6 +70,31 @@ class RunLog:
         )
         print(f"\nЗабег  {self.directory}")
 
+    def _write_video(self, frame: np.ndarray):
+        if self.video_path is None or self.codec is None:
+            return
+        try:
+            if self.writer is None:
+                height, width = frame.shape
+                # FFmpeg silently crops odd dimensions in OpenCV.
+                if width % 2 or height % 2:
+                    raise ValueError("Для видео нужны чётные ширина и высота кадра.")
+                self.writer = cv2.VideoWriter(
+                    str(self.video_path),
+                    cv2.CAP_FFMPEG,
+                    cv2.VideoWriter_fourcc(*self.codec),
+                    self.fps,
+                    (width, height),
+                    False,  # single-channel grayscale
+                )
+                if not self.writer.isOpened():
+                    raise OSError(f"Не удалось открыть кодек {self.codec} для записи.")
+            self.writer.write(frame)
+        except (cv2.error, OSError, ValueError) as exc:
+            # An unavailable codec should not cost the player the rest of the log.
+            self.video_path = None
+            print(f"\nЗапись видео отключена. {exc}", file=sys.stderr)
+
     def add(self, now: float, state: GameState, frame: np.ndarray | None):
         self.elapsed = now - self.start
         dx = self.tracker.update(state, self.elapsed)
@@ -70,6 +102,7 @@ class RunLog:
         if frame is not None:
             self.captures += 1
             self.frames.append((self.captures, frame))
+            self._write_video(frame)
         self.csv.writerow(
             [
                 f"{self.elapsed:.4f}",
@@ -112,6 +145,8 @@ class RunLog:
             "samples": self.samples,
             "sample_hz": round(sample_hz, 2),
             "frames_captured": self.captures,
+            "video_file": self.video_path.name if self.video_path else None,
+            "video_fps": self.fps if self.video_path else None,
             "frame_numbers": [number for number, _ in stack],
         }
         temp = self.directory / "summary.tmp"
@@ -125,11 +160,25 @@ class RunLog:
             flush=True,
         )
 
+    def _finish_video(self):
+        if self.writer is None:
+            return
+        try:
+            self.writer.release()
+            if self.video_path and self.video_path.stat().st_size == 0:
+                raise OSError("Файл видео пуст.")
+        except (cv2.error, OSError) as exc:
+            self.video_path = None
+            print(f"\nНе удалось сохранить видео. {exc}", file=sys.stderr)
+
     def close(self, reason: str):
         if self.file.closed:
             return
         try:
+            self._finish_video()
             self.save(reason)
+            if self.video_path:
+                print(f"Видео  {self.video_path}")
         finally:
             self.file.close()
 
@@ -139,6 +188,9 @@ def record(
     root: Path,
     stack_size: int,
     once: bool = False,
+    *,
+    fps: int = 30,
+    video: str = "mkv",
 ):
     run = None
     waiting_for_exit = False
@@ -155,7 +207,7 @@ def record(
                     or frame is None
                 ):
                     continue
-                run = RunLog(root, stack_size, now)
+                run = RunLog(root, stack_size, now, fps, video)
             run.add(now, state, frame)
             if state.finish_reason:
                 run.close(state.finish_reason)

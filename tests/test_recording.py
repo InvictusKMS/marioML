@@ -34,6 +34,24 @@ def summary(directory):
     return json.loads((directory / "summary.json").read_text())
 
 
+def read_video(path, fps=30):
+    video = cv2.VideoCapture(str(path))
+    try:
+        assert video.isOpened()
+        assert video.get(cv2.CAP_PROP_FPS) == pytest.approx(fps)
+        frames = []
+        while True:
+            ok, image = video.read()
+            if not ok:
+                return frames
+            assert image.shape == (84, 84, 3)
+            np.testing.assert_array_equal(image[:, :, 0], image[:, :, 1])
+            np.testing.assert_array_equal(image[:, :, 0], image[:, :, 2])
+            frames.append(image[:, :, 0])
+    finally:
+        video.release()
+
+
 def test_defaults_are_relative_to_repo(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     cfg = load_config().capture
@@ -99,6 +117,10 @@ def test_death_writes_last_four_frames_in_order_and_csv(tmp_path):
     assert stats["distance_px"] == 10 and stats["elapsed_s"] == 1.25
     assert stats["frame_numbers"] == [3, 4, 5, 6]
     assert stats["sample_hz"] == 4
+    assert stats["video_file"] == "run.mkv"
+    assert stats["video_fps"] == 30
+    video = read_video(run / "run.mkv")
+    np.testing.assert_array_equal(video, [frame(i) for i in range(6)])
     files = sorted((run / "frames").glob("*.png"))
     assert len(files) == 4
     for i, path in enumerate(files, 2):
@@ -120,6 +142,8 @@ def test_multiple_attempts_and_goal(tmp_path):
     assert summary(second)["reason"] == "goal"
     assert summary(second)["distance_px"] == 7
     assert not summary(second)["died"]
+    np.testing.assert_array_equal(read_video(first / "run.mkv"), [frame(1), frame(2)])
+    np.testing.assert_array_equal(read_video(second / "run.mkv"), [frame(5), frame(6)])
 
 
 def test_once_stops_on_map_but_not_a_pipe(tmp_path):
@@ -156,3 +180,47 @@ def test_final_save_without_new_frame(tmp_path, reason):
     assert stats["reason"] == reason
     assert stats["distance_px"] == 8 and stats["elapsed_s"] == 0.5
     assert not stats["died"] and stats["frames_captured"] == 1
+    np.testing.assert_array_equal(read_video(run / "run.mkv"), [frame(1)])
+
+
+def test_video_preserves_pixels_and_skips_missing_frames(tmp_path):
+    source = np.random.default_rng(7).integers(0, 256, (12, 84, 84), dtype=np.uint8)
+    samples = [
+        (i / 20, PLAY, image if i != 3 else None) for i, image in enumerate(source)
+    ]
+    root = tmp_path / "Забеги"
+    record(samples, root, 4, fps=20)
+    (run,) = root.iterdir()
+    frames = read_video(run / "run.mkv", fps=20)
+    np.testing.assert_array_equal(frames, np.delete(source, 3, axis=0))
+    assert len(frames) == summary(run)["frames_captured"]
+
+
+def test_mp4_is_playable(tmp_path):
+    record(
+        [(0, PLAY, frame(20)), (0.04, DEATH, frame(200))],
+        tmp_path,
+        4,
+        video="mp4",
+        fps=25,
+    )
+    (run,) = tmp_path.iterdir()
+    assert not (run / "run.mkv").exists()
+    video = read_video(run / "run.mp4", fps=25)
+    assert len(video) == 2
+    assert video[0].mean() < video[1].mean()
+
+
+@pytest.mark.parametrize("mode", ["off", "mkv"])
+def test_no_video_or_missing_encoder_keeps_logs(tmp_path, monkeypatch, capsys, mode):
+    def unavailable(*args):
+        assert mode != "off"
+        raise cv2.error("encoder unavailable")
+
+    monkeypatch.setattr(cv2, "VideoWriter", unavailable)
+    record([(0, PLAY, frame(10)), (0.1, DEATH, frame(20))], tmp_path, 4, video=mode)
+    (run,) = tmp_path.iterdir()
+    stats = summary(run)
+    assert stats["died"] and stats["video_file"] is None
+    assert (run / "stack.png").exists() and not (run / "run.mkv").exists()
+    assert capsys.readouterr().err.count("encoder unavailable") == int(mode == "mkv")

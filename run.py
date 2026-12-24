@@ -12,7 +12,7 @@ from mss.exception import ScreenShotError
 
 from mario_ai.capture.screen import ScreenCapturer
 from mario_ai.config import ROOT, CaptureConfig, load_config
-from mario_ai.recording import record
+from mario_ai.recording import VIDEO_CODECS, record
 
 
 def samples(cfg: CaptureConfig, screen: ScreenCapturer, hwnd: int, read_state):
@@ -52,6 +52,12 @@ def main() -> int:
     parser.add_argument(
         "--logs", type=Path, default=ROOT / "logs", help="Папка для забегов"
     )
+    parser.add_argument(
+        "--video",
+        choices=[*VIDEO_CODECS, "off"],
+        default="mkv",
+        help="Запись видео в MKV без потерь (по умолчанию), MP4 или без видео (off)",
+    )
     parser.add_argument("--config", type=Path, default=ROOT / "configs/default.yaml")
     args = parser.parse_args()
     if sys.platform != "win32" or sys.maxsize <= 2**32:
@@ -67,13 +73,22 @@ def main() -> int:
     try:
         cfg = load_config(args.config).capture
         hwnd = find_window(cfg.window_title)
+        # Load the FFmpeg plugin before the first sample, which is time-sensitive.
+        if args.video != "off" and not cv2.videoio_registry.hasBackend(cv2.CAP_FFMPEG):
+            print("В OpenCV нет FFmpeg. Запись видео отключена.", file=sys.stderr)
+            args.video = "off"
         print(f"Окно  {win32gui.GetWindowText(hwnd)}")
         print(
             "Переключитесь в игру и войдите в уровень. Для остановки нажмите Ctrl+C в консоли."
         )
         with closing(ScreenCapturer(cfg.frame_size)) as screen, open_game(hwnd) as read:
             record(
-                samples(cfg, screen, hwnd, read), args.logs, cfg.frame_stack, args.once
+                samples(cfg, screen, hwnd, read),
+                args.logs,
+                cfg.frame_stack,
+                args.once,
+                fps=cfg.fps,
+                video=args.video,
             )
     except (
         OSError,
