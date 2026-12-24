@@ -1,5 +1,4 @@
--r requirements.txt
+-r requirements-analysis.txt
 pyautogui
-torch
 matplotlib
 tqdm
