@@ -1,0 +1,10 @@
+numpy
+opencv-python
+mss
+pygetwindow
+pyautogui
+torch
+pyyaml
+matplotlib
+tqdm
+pytest
