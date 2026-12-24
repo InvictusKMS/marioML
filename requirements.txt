@@ -1,10 +1,5 @@
-numpy
-opencv-python
-mss
-pygetwindow
-pyautogui
-torch
-pyyaml
-matplotlib
-tqdm
-pytest
+mss>=10.2,<11
+numpy>=1.26,<3
+opencv-python-headless>=4.9,<5
+PyYAML>=6,<7
+pywin32>=306; sys_platform == "win32"

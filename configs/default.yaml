@@ -4,11 +4,6 @@ capture:
   frame_stack: 4
   fps: 30
 
-tracking:
-  grass_roi: [59, 76]     
-  min_response: 0.1
-  max_shift: 30
-
 env:
   actions:
     - []

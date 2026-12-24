@@ -1,8 +1,9 @@
 import time
+
 import pyautogui
 
-class KeyboardController:
 
+class KeyboardController:
     def __init__(self):
         self.held = set()
 
