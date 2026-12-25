@@ -1,4 +1,2 @@
 -r requirements-analysis.txt
 pyautogui
-matplotlib
-tqdm

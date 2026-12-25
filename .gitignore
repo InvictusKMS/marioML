@@ -11,3 +11,13 @@ data/
 .pytest_cache/
 .ruff_cache/
 .ipynb_checkpoints/
+
+# Local game, save states and emulator binaries
+/game/*
+!/game/README.md
+*.sfc
+*.smc
+*.srm
+*.00[0-9]
+*.state
+snes9x_libretro.*

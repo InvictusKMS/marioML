@@ -1,49 +1,83 @@
-"""Button policy. The only observation is a stack of four grayscale images."""
+"""A small pixel policy. Evolution only needs forward passes, so NumPy suffices."""
 
 from pathlib import Path
 
 import numpy as np
-import torch
-from torch import nn
 
 BUTTONS = ("right", "y", "b")
-SIZE = 84
-STACK = 4
-MAPS = 8
-GRID = 7
-HIDDEN = 12
-DEMO_WEIGHTS = Path(__file__).with_name("robot.npz")
+SIZE, STACK = 84, 4
+MAPS, GRID, HIDDEN = 8, 7, 12
+LAYERS = {
+    "conv1": (8, STACK, 6, 6),
+    "conv2": (MAPS, 8, 5, 5),
+    "hidden": (HIDDEN, MAPS * GRID * GRID),
+    "buttons": (len(BUTTONS), HIDDEN),
+}
+SHAPES = {
+    f"{name}.{param}": dims
+    for name, shape in LAYERS.items()
+    for param, dims in (("weight", shape), ("bias", shape[:1]))
+}
 
 
-class PixelCNN(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.encoder = nn.Sequential(
-            nn.Conv2d(STACK, 8, kernel_size=6, stride=4, padding=1),
-            nn.ReLU(),
-            nn.Conv2d(8, MAPS, kernel_size=5, stride=3, padding=1),
-            nn.ReLU(),
-        )
-        self.hidden = nn.Linear(MAPS * GRID * GRID, HIDDEN)
-        self.buttons = nn.Linear(HIDDEN, len(BUTTONS))
+def _conv(x, w, b, stride):
+    # One-pixel zero padding. Each row of patches is one receptive field.
+    size = w.shape[-1]
+    padded = np.pad(x, ((0, 0), (1, 1), (1, 1)))
+    windows = np.lib.stride_tricks.sliding_window_view(
+        padded, (size, size), axis=(1, 2)
+    )
+    windows = windows[:, ::stride, ::stride]
+    patches = windows.transpose(1, 2, 0, 3, 4).reshape(-1, w[0].size)
+    result = patches @ w.reshape(len(w), -1).T + b
+    return np.maximum(result, 0).T.reshape(len(w), *windows.shape[1:3])
 
-    def trace(self, pixels: torch.Tensor):
-        """Return actual activations from one forward pass, including raw logits."""
-        maps = self.encoder(pixels.float() / 255)
-        hidden = torch.tanh(self.hidden(maps.flatten(1)))
-        return maps, hidden, self.buttons(hidden)
 
-    def forward(self, pixels: torch.Tensor):
-        return self.trace(pixels)[-1]
-
-    def save(self, path: Path):
-        np.savez_compressed(
-            path, **{k: v.numpy() for k, v in self.state_dict().items()}
-        )
+class PixelCNN:
+    def __init__(self, params):
+        if params.keys() != SHAPES.keys():
+            raise ValueError("Нужен файл весов PixelCNN для Super Mario World.")
+        self.params = {}
+        for key, shape in SHAPES.items():
+            values = np.asarray(params[key], dtype=np.float32)
+            if values.shape != shape or not np.isfinite(values).all():
+                raise ValueError(f"Некорректные веса {key}")
+            self.params[key] = values
 
     @classmethod
-    def load(cls, path: Path = DEMO_WEIGHTS):
-        model = cls()
+    def random(cls, rng):
+        params = {}
+        for name, shape in LAYERS.items():
+            params[name + ".weight"] = rng.normal(
+                0, (2 / np.prod(shape[1:])) ** 0.5, shape
+            ).astype("f")
+            params[name + ".bias"] = np.zeros(shape[0], "f")
+        return cls(params)
+
+    def trace(self, pixels):
+        if pixels.shape != (STACK, SIZE, SIZE):
+            raise ValueError("Нужны четыре последовательных кадра 84×84.")
+        p = self.params
+        x = pixels.astype("f") / 255
+        first = _conv(x, p["conv1.weight"], p["conv1.bias"], 4)
+        maps = _conv(first, p["conv2.weight"], p["conv2.bias"], 3)
+        hidden = np.tanh(p["hidden.weight"] @ maps.ravel() + p["hidden.bias"])
+        logits = p["buttons.weight"] @ hidden + p["buttons.bias"]
+        scores = 1 / (1 + np.exp(-np.clip(logits, -80, 80)))
+        return maps, hidden, scores
+
+    def save(self, path: Path):
+        np.savez_compressed(path, **self.params)
+
+    @classmethod
+    def load(cls, path: Path):
         with np.load(path, allow_pickle=False) as data:
-            model.load_state_dict({k: torch.from_numpy(data[k]) for k in data.files})
-        return model.eval()
+            return cls(dict(data))
+
+
+def contribution_parts(net, maps, hidden):
+    """Each edge is an additive term before the respective nonlinearity."""
+    weights = net.params["hidden.weight"].reshape(HIDDEN, MAPS, GRID, GRID)
+    incoming = np.einsum("nmij,mij->nm", weights, maps)
+    outgoing = net.params["buttons.weight"] * hidden
+    return incoming, outgoing

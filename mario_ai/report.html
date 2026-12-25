@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>marioML · Обучение</title>
+<style>
+:root{color-scheme:dark;--ink:#ecf2fc;--sub:#a4b4c9;--line:#2b3b50;--green:#54e7bd;--blue:#94c3ff;--orange:#ffaa80}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:32px 24px 60px;max-width:1220px;font:16px/1.5 "Segoe UI",Arial,sans-serif;color:var(--ink);background:#0a101b;font-variant-numeric:tabular-nums}
+header,.line,nav,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header,.line{justify-content:space-between}
+header{padding-bottom:22px}
+.brand{font-size:22px;font-weight:700;letter-spacing:-.8px}
+.brand b,.up,a{color:var(--green)}
+.down{color:var(--orange)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(24px,3vw,35px);letter-spacing:-1px}
+h2{font-size:20px;letter-spacing:-.4px}
+small,.muted,label{color:var(--sub);font-size:14px}
+.tag,button,select,input,code{border-radius:7px;border:1px solid var(--line);padding:8px 12px}
+.tag{color:var(--blue);font-size:14px}
+button,input,select,code{background:#192537;font:inherit;color:inherit;max-width:100%}
+button,select,a{cursor:pointer}
+button:hover,select:hover{border-color:var(--green)}
+button:disabled{opacity:.4;cursor:default}
+input,select{color:var(--ink)}
+input{width:94px}
+section{padding:24px;background:#111c2c;border:1px solid #223149;border-radius:16px;margin-bottom:18px}
+nav{margin:16px 0}
+nav label{display:flex;gap:9px;align-items:center}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin:20px 0}
+.stats b{display:block;font-size:clamp(18px,2vw,24px)}
+canvas{width:100%;height:190px;display:block;cursor:crosshair}
+#trajectory{height:126px}
+#readout{min-height:24px;color:var(--blue)}
+a{text-underline-offset:4px;font-size:14px}
+code{font:14px Consolas,monospace;overflow-wrap:anywhere}
+.actions{gap:18px;margin-top:14px}
+.primary{background:var(--green);color:#102327;font-weight:bold}
+.inspection{display:grid;grid-template-columns:1fr minmax(300px,34%);gap:24px;margin-top:20px}
+.scroll{overflow-x:auto;min-width:0}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{padding:9px;text-align:right;border-bottom:1px solid var(--line);font:14px Consolas,monospace}
+th{font:14px "Segoe UI",sans-serif;color:var(--sub)}
+th:first-child,td:first-child{text-align:left}
+tbody tr{cursor:pointer}
+tbody tr:hover,tr.selected{background:#22354b}
+tr.selected td:first-child{box-shadow:inset 3px 0 var(--green)}
+aside{background:#0d1624;border:1px solid #23344a;border-radius:12px;padding:18px;align-self:start;min-width:0}
+#weight{font:16px Consolas,monospace;color:var(--blue);display:block;margin:8px 0 14px}
+aside p{margin:8px 0}
+@media(max-width:930px){.inspection{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:560px){body{padding:16px 10px}section{padding:14px}.stats{grid-template-columns:1fr 1fr}.tag{font-size:12px;padding:6px}.actions{gap:10px}input{width:76px}nav{gap:8px}button{padding:8px}aside{grid-row:1}}
+</style>
+<header><span class="brand">mario<b>ML</b></span><span class="tag">Super Mario World &nbsp; / &nbsp; SNES</span></header>
+<section>
+ <div class="line"><h1>Дистанция по эпохам</h1><span class="muted" id="count"></span></div>
+ <div class="stats" id="stats"></div>
+ <canvas id="distance" aria-label="Дистанция каждой сети в пикселях и рекорд"></canvas>
+ <div class="line"><small><span class="up">━ Рекорд</span>　<span style="color:var(--blue)">━ Забег</span>　Нажмите на график для выбора эпохи</small><span id="readout"></span></div>
+ <nav>
+  <label>Эпоха <input type="number" id="epoch" min="1" value="1"></label>
+  <button id="back" aria-label="Предыдущая эпоха">←</button>
+  <button id="forward" aria-label="Следующая эпоха">→</button>
+  <button id="best" class="primary"></button><button id="last">Последняя</button>
+ </nav>
+ <p id="origin" class="muted"></p>
+ <div class="actions"><a id="raw">Видео 84×84</a><a id="sample">Нажатия и координаты</a><a id="npz">Веса NPZ</a><button id="mp4">Смотреть забег со схемой</button></div>
+ <video controls muted playsinline id="movie" hidden style="width:100%;margin-top:18px;border-radius:8px"></video>
+ <p class="down" hidden id="missing">Видео недоступно. Создайте MP4 командой ниже или откройте analysis.mp4 в плеере.</p>
+ <div class="actions"><small>Если видео со схемой ещё нет, создайте его из папки проекта</small><code id="command"></code></div>
+</section>
+<section>
+ <div class="line"><h2>Как изменились веса</h2><button id="export">Скачать все веса в CSV ↓</button></div>
+ <nav>
+  <label>От эпохи <input type="number" id="base" value="1" min="1"></label>
+  <span id="target"></span><button id="parent"></button>
+  <select id="layer" aria-label="Слой"><option value="">Все слои</option></select>
+  <select id="order" aria-label="Сортировка"><option value="delta">По величине изменения</option><option value="index">По индексу</option></select>
+ </nav>
+ <p class="muted" id="diff"></p>
+ <div class="inspection">
+  <div class="scroll">
+   <table><thead><tr><th>Параметр</th><th id="colA"></th><th id="colB"></th><th>Разница</th></tr></thead><tbody></tbody></table>
+   <div class="line" style="margin-top:14px"><button id="prevPage">← Назад</button><span class="muted" id="page"></span><button id="nextPage">Далее →</button></div>
+  </div>
+  <aside>
+   <small>Значение параметра по эпохам</small><strong id="weight"></strong>
+   <canvas id="trajectory" aria-label="Значение выбранного параметра"></canvas>
+   <p id="value"></p>
+   <p class="muted" id="info"></p>
+   <p class="muted">Выберите строку таблицы, чтобы проследить один вес во всех сетях. Отсчёт индексов начинается с нуля.</p>
+   <p class="muted">Внутри забега веса постоянны. Новые сети наследуют параметры двух родителей. Соседние эпохи могут принадлежать разным ветвям отбора.</p>
+  </aside>
+ </div>
+</section>
+<script>
+"use strict";
+/*EXPERIMENT*/
+const $=id=>document.getElementById(id), rows=data.rows, n=rows.length;
+const fmt=(v,d=2)=>v.toLocaleString('ru-RU',{maximumFractionDigits:d});
+const reasons={death:'Смерть',goal:'Финиш',level_exit:'Выход',timeout:'Лимит времени',stalled:'Остановка'};
+const labels={conv1:'Первая свёртка',conv2:'Вторая свёртка',hidden:'Скрытый слой',buttons:'Кнопки'};
+const buttons=['Вправо','Бег (Y)','Прыжок (B)'];
+const params=[], cache=[];
+for(const [key,shape] of Object.entries(data.shapes)){
+ const [layer,kind]=key.split('.');
+ $('layer').add(new Option(labels[layer]+' · '+(kind==='bias'?'смещения':'веса'),key));
+ const size=shape.reduce((a,b)=>a*b,1);
+ for(let j=0;j<size;j++){
+  let k=j, index=[];
+  for(const dim of shape.slice().reverse()){index.unshift(k%dim); k=Math.floor(k/dim)}
+  params.push({key,index,name:key+'['+index.join(',')+']',id:params.length});
+ }
+}
+function weights(i){
+ if(!cache[i])cache[i]=new Float32Array(Uint8Array.from(atob(blocks[i-1]),c=>c.charCodeAt(0)).buffer);
+ return cache[i];
+}
+let epoch=data.best===1?n:data.best, base=1, page=0, selected, view;
+const limit=10, clamp=x=>Math.max(1,Math.min(n,Math.round(x)||1));
+const distances=rows.map(r=>r.distance_px);
+let record=0;
+const records=distances.map(d=>record=Math.max(record,d));
+function plot(canvas,values,history=false){
+ const ctx=canvas.getContext('2d'), w=canvas.clientWidth,h=canvas.clientHeight,scale=window.devicePixelRatio||1;
+ canvas.width=w*scale;canvas.height=h*scale;ctx.scale(scale,scale);
+ const x0=56,x1=w-14,top=14,bottom=h-30;
+ const low=history?Math.min(...values):0, high=Math.max(...values), range=high-low||1;
+ const X=i=>n===1?(x0+x1)/2:x0+(x1-x0)*i/(n-1),Y=v=>bottom-(bottom-top)*(v-low)/range;
+ ctx.font='12px Segoe UI, sans-serif';ctx.fillStyle='#a4b4c9';
+ ctx.textAlign='right';
+ for(let tick=0;tick<=4;tick++){
+  const v=low+range*tick/4, y=Y(v);
+  ctx.fillText(fmt(v,history?4:2),x0-10,y+4);
+  ctx.fillStyle='#27384d';ctx.fillRect(x0,y,x1-x0,1);ctx.fillStyle='#a4b4c9';
+ }
+ ctx.textAlign='center';
+ const ticks=Math.max(1,Math.floor((x1-x0)/90));
+ for(let i=0;i<=ticks;i++){
+   const k=Math.round(i*(n-1)/ticks);ctx.fillText(k+1,X(k),bottom+21)
+ }
+ function series(ys,color,width){
+  ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=width;
+  ys.forEach((v,i)=>ctx.lineTo(X(i),Y(v)));ctx.stroke();
+ }
+ series(values,'#94c3ff',history?1.3:1.6);
+ if(!history)series(records,'#54e7bd',2);
+ for(const i of (history?[base,epoch]:[epoch])){
+  const x=X(i-1);ctx.fillStyle=i===epoch?'#fff':'#ffaa80';
+  ctx.fillRect(x,top,1,bottom-top);ctx.beginPath();ctx.arc(x,Y(values[i-1]),4,0,Math.PI*2);ctx.fill();
+ }
+ const pointed=e=>clamp(1+(e.offsetX-x0)/(x1-x0)*(n-1));
+ canvas.onclick=e=>choose(pointed(e));
+ canvas.onmousemove=e=>{
+  const i=pointed(e);
+  canvas.title='Эпоха '+i+' · '+fmt(values[i-1],history?8:0)+(history?'':' px');
+  if(!history)$('readout').textContent=canvas.title;
+ };
+ canvas.onmouseleave=()=>$('readout').textContent='';
+}
+function choose(i){
+ epoch=clamp(i);
+ const r=rows[epoch-1],dir='epoch_'+String(epoch).padStart(4,'0')+'/';
+ $('epoch').value=epoch;$('back').disabled=epoch===1;$('forward').disabled=epoch===n;
+ const stats=[['Дистанция',r.distance_px+' px'],['Время',fmt(r.elapsed_s)+' с'],['Оценка',fmt(r.fitness)],['Итог',reasons[r.reason]||r.reason],['Рекорд серии',records[n-1]+' px']];
+ $('stats').replaceChildren();
+ for(const [label,value] of stats){
+  const wrap=document.createElement('div'),title=document.createElement('small'),v=document.createElement('b');
+  title.textContent=label;v.textContent=value;wrap.append(title,v);$('stats').append(wrap);
+ }
+ $('origin').textContent=r.parent_a?'Родители №'+r.parent_a+' и №'+r.parent_b+'　·　Масштаб мутации '+fmt(r.sigma):'Начальная сеть со случайными весами';
+ $('parent').hidden=!r.parent_a;$('parent').textContent='С родителем №'+r.parent_a;
+ $('raw').href=dir+'run.mkv';
+ const player=$('movie');
+ player.onerror=null;player.pause();player.hidden=true;$('missing').hidden=true;
+ player.removeAttribute('src');player.load();
+ $('mp4').onclick=()=>{
+  $('missing').hidden=true;
+  player.onerror=()=>{player.hidden=true;$('missing').hidden=false};
+  player.src=dir+'analysis.mp4';player.hidden=false;
+  player.play().catch(()=>{ /* The native controls can start playback. */ });
+ };
+ $('sample').href=dir+'samples.csv';$('npz').href=dir+'weights.npz';
+ $('command').textContent='python analyze.py --epoch '+epoch+data.commandSuffix;
+ plot($('distance'),distances);compare();
+}
+function compare(){
+ base=clamp(base);$('base').value=base;$('target').textContent='до №'+epoch;
+ $('colA').textContent='№'+base;$('colB').textContent='№'+epoch;
+ const a=weights(base),b=weights(epoch);
+ view=params.filter(p=>!$('layer').value||p.key===$('layer').value);
+ let changed=0,sum=0;
+ for(const p of view){p.delta=b[p.id]-a[p.id];changed+=+(p.delta!==0);sum+=Math.abs(p.delta)}
+ if($('order').value==='delta')view.sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
+ $('diff').textContent='Изменилось '+fmt(changed)+' из '+fmt(view.length)+' параметров　·　Среднее абсолютное изменение '+fmt(sum/view.length,7);
+ const keep=view.indexOf(selected);
+ page=keep<0?0:Math.floor(keep/limit);fillTable();
+}
+function inspect(p){
+ selected=p;
+ document.querySelectorAll('tbody tr').forEach(tr=>tr.classList.toggle('selected',+tr.dataset.id===p.id));
+ const [layer,kind]=p.key.split('.'), [unit,input]=p.index;
+ let label=labels[layer]+' · '+(kind==='weight'?'вес':'смещение');
+ if(layer==='buttons')label+=' · '+buttons[unit]+(input===undefined?'':' от нейрона N'+String(input+1).padStart(2,'0'));
+ $('weight').textContent=p.name;$('info').textContent=label;
+ $('value').textContent='№'+base+'　'+fmt(weights(base)[p.id],9)+'   →   №'+epoch+'　'+fmt(weights(epoch)[p.id],9);
+ plot($('trajectory'),rows.map(r=>weights(r.epoch)[p.id]),true);
+}
+function fillTable(){
+ const tbody=document.querySelector('tbody'),start=page*limit;
+ tbody.replaceChildren();
+ for(const p of view.slice(start,start+limit)){
+  const tr=tbody.insertRow();tr.dataset.id=p.id;tr.tabIndex=0;
+  for(const v of [p.name,fmt(weights(base)[p.id],7),fmt(weights(epoch)[p.id],7),(p.delta>0?'+':'')+fmt(p.delta,7)])tr.insertCell().textContent=v;
+  tr.lastChild.className=p.delta>0?'up':p.delta<0?'down':'';
+  tr.onclick=()=>inspect(p);tr.onkeydown=e=>{if(e.key==='Enter')inspect(p)};
+ }
+ $('page').textContent=(page+1)+' / '+Math.ceil(view.length/limit);
+ $('prevPage').disabled=page===0;$('nextPage').disabled=start+limit>=view.length;
+ inspect(view.slice(start,start+limit).includes(selected)?selected:view[start]);
+}
+$('export').onclick=()=>{
+ const a=weights(base),b=weights(epoch);
+ const lines=['parameter,epoch_'+base+',epoch_'+epoch+',delta',...params.map(p=>['"'+p.name+'"',a[p.id],b[p.id],b[p.id]-a[p.id]].join(','))];
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv'}));link.download='weights_'+base+'_'+epoch+'.csv';link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+};
+$('epoch').max=$('base').max=n;
+$('count').textContent='Забегов — '+fmt(n)+'　·　Смертей — '+fmt(rows.filter(r=>r.died).length)+'　·　Финишей — '+fmt(rows.filter(r=>r.reason==='goal').length);
+$('best').textContent='Лидер №'+data.best;$('best').onclick=()=>choose(data.best);
+$('epoch').onchange=e=>choose(+e.target.value);$('base').onchange=e=>{base=+e.target.value;compare()};
+$('back').onclick=()=>choose(epoch-1);$('forward').onclick=()=>choose(epoch+1);
+$('last').onclick=()=>choose(n);$('parent').onclick=()=>{base=rows[epoch-1].parent_a;compare()};
+$('layer').onchange=$('order').onchange=()=>{selected=null;compare()};
+$('prevPage').onclick=()=>{page--;fillTable()};$('nextPage').onclick=()=>{page++;fillTable()};
+window.onresize=()=>{plot($('distance'),distances);inspect(selected)};
+choose(epoch);
+</script>
+</html>

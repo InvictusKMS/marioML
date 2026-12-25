@@ -1,0 +1,64 @@
+"""Build a portable, offline comparison of every saved network."""
+
+import argparse
+import base64
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from mario_ai.config import ROOT
+from mario_ai.models.pixel import SHAPES, PixelCNN
+from mario_ai.training.evolution import leaders
+from mario_ai.training.session import directory, read_history
+
+
+def build_report(root, rows):
+    if not rows:
+        raise ValueError("Пока нет завершённых забегов.")
+    data = {
+        "rows": rows,
+        "best": leaders(rows)[0]["epoch"],
+        "shapes": SHAPES,
+        "commandSuffix": ""
+        if root.resolve() == (ROOT / "logs" / "training").resolve()
+        else f' --training "{root.resolve()}"',
+    }
+    template = (ROOT / "mario_ai" / "report.html").read_text(encoding="utf-8")
+    before, after = template.split("/*EXPERIMENT*/")
+    # Embed one float32 block per epoch. File URLs cannot fetch adjacent files
+    # in all browsers. Stream the report to keep peak memory independent of runs.
+    with TemporaryDirectory(dir=root) as tmp:
+        target = Path(tmp) / "report.html"
+        with target.open("w", encoding="utf-8") as output:
+            output.write(before)
+            output.write(
+                "const data=" + json.dumps(data).replace("<", "\\u003c") + ";\n"
+            )
+            output.write("const blocks=[\n")
+            for row in rows:
+                net = PixelCNN.load(directory(root, row["epoch"]) / "weights.npz")
+                values = np.concatenate([net.params[k].ravel() for k in SHAPES]).astype(
+                    "<f4"
+                )
+                output.write('"' + base64.b64encode(values).decode("ascii") + '",\n')
+            output.write("];\n" + after)
+        target.replace(root / target.name)
+    return root / "report.html"
+
+
+def main():
+    p = argparse.ArgumentParser(
+        description="Сравнить все завершённые забеги и веса моделей"
+    )
+    p.add_argument("--training", type=Path, default=ROOT / "logs" / "training")
+    args = p.parse_args()
+    try:
+        print(build_report(args.training, read_history(args.training)))
+    except (OSError, ValueError) as exc:
+        p.exit(1, f"Ошибка — {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

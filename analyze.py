@@ -1,7 +1,8 @@
-"""Render a pixel-only policy over a recorded run, or let it play the robot demo."""
+"""Render and verify per-frame neural decisions for a recorded episode."""
 
 import argparse
 import csv
+import json
 import subprocess
 from collections import deque
 from contextlib import contextmanager
@@ -11,11 +12,18 @@ from tempfile import TemporaryDirectory
 import cv2
 import imageio_ffmpeg
 import numpy as np
-import torch
 
 from mario_ai.config import ROOT
-from mario_ai.models.pixel import BUTTONS, DEMO_WEIGHTS, SIZE, STACK, PixelCNN
-from mario_ai.training.robot import Track
+from mario_ai.models.pixel import (
+    BUTTONS,
+    HIDDEN,
+    SIZE,
+    STACK,
+    PixelCNN,
+    contribution_parts,
+)
+from mario_ai.training.evolution import leaders
+from mario_ai.training.session import FPS, directory, read_history
 from mario_ai.visualization import Dashboard
 
 
@@ -26,15 +34,6 @@ def find_video(path: Path) -> Path:
         if (path / f"run.{ext}").is_file():
             return path / f"run.{ext}"
     raise FileNotFoundError(f"В папке {path} нет run.mkv или run.mp4.")
-
-
-def latest_run(root: Path) -> Path:
-    videos = [p for ext in ("mkv", "mp4") for p in root.glob(f"*/run.{ext}")]
-    if not videos:
-        raise FileNotFoundError(
-            "Нет записанных забегов. Для примера запустите python analyze.py --demo"
-        )
-    return max(videos, key=lambda p: p.stat().st_mtime_ns)
 
 
 def frame_stacks(video):
@@ -90,24 +89,67 @@ def encoder(path: Path, fps: float):
         raise RuntimeError(f"FFmpeg завершился с кодом {process.returncode}")
 
 
-@torch.inference_mode()
-def analyze(source: Path | None, out: Path, weights: Path = DEMO_WEIGHTS) -> int:
-    net = PixelCNN.load(weights)
-    out.mkdir(parents=True, exist_ok=True)
-    if source and source.resolve() in {
+def effects(net, outgoing):
+    """Percentage point change compared with removing one hidden unit."""
+    logits = (
+        outgoing.astype(float).sum(axis=1, keepdims=True)
+        + net.params["buttons.bias"][:, None]
+    )
+
+    def sigmoid(x):
+        return 1 / (1 + np.exp(-np.clip(x, -80, 80)))
+
+    return 100 * (sigmoid(logits) - sigmoid(logits - outgoing))
+
+
+def verify(samples, frame, scores):
+    if frame > len(samples):
+        raise ValueError("В записи больше кадров, чем решений сети.")
+    sample = samples[frame - 1]
+    recorded = np.array([float(sample[b + "_pct"]) / 100 for b in BUTTONS])
+    pressed = [int(sample[b]) for b in BUTTONS]
+    if (
+        int(sample["frame"]) != frame
+        or not np.allclose(recorded, scores, rtol=0, atol=1e-5)
+        or not np.array_equal(scores >= 0.5, pressed)
+    ):
+        raise ValueError(
+            f"Кадр {frame} не совпал с решением сети. Проверьте файл весов и видео."
+        )
+    return int(sample["distance_px"])
+
+
+def analyze(source: Path, out: Path, weights: Path, *, epoch=None):
+    if source.resolve() in {
         (out / f).resolve() for f in ("analysis.mp4", "predictions.csv")
     }:
         raise ValueError(
             "Укажите другую папку для результата, чтобы сохранить исходник."
         )
-    demo = Track(7, 1) if source is None else None
-    video = cv2.VideoCapture(str(source)) if source else None
+    if (
+        epoch is None
+        and (out / "weights.npz").exists()
+        and (out / "samples.csv").exists()
+    ):
+        raise ValueError(
+            "Для отдельного прогноза укажите --out за пределами записанной эпохи."
+        )
+    net = PixelCNN.load(weights)
+    out.mkdir(parents=True, exist_ok=True)
+    if epoch is not None:
+        with (source.parent / "samples.csv").open(encoding="utf-8", newline="") as f:
+            samples = list(csv.DictReader(f))
+        summary = json.loads(
+            (source.parent / "summary.json").read_text(encoding="utf-8")
+        )
+        if summary["epoch"] != epoch or summary["frames"] != len(samples):
+            raise ValueError("Итог эпохи не совпал с журналом нажатий.")
+    video = cv2.VideoCapture(str(source))
     try:
-        fps = video.get(cv2.CAP_PROP_FPS) if video else 30.0
-        if not 0 < fps <= 240:
-            raise ValueError("Не удалось открыть исходное видео или прочитать FPS.")
-        stacks = frame_stacks(video) if video else None
-        view = Dashboard(net, fps, demo is not None, weights == DEMO_WEIGHTS)
+        fps = video.get(cv2.CAP_PROP_FPS)
+        if not 0 < fps <= 240 or (epoch is not None and abs(fps - FPS) > 0.01):
+            raise ValueError("Не удалось открыть запись с нужной частотой кадров.")
+        view = Dashboard(fps, epoch)
         count = 0
         with TemporaryDirectory(dir=out) as tmp:
             movie = Path(tmp) / "analysis.mp4"
@@ -117,81 +159,105 @@ def analyze(source: Path | None, out: Path, weights: Path = DEMO_WEIGHTS) -> int
                 encoder(movie, fps) as pipe,
             ):
                 writer = csv.writer(file)
+                units = [f"n{i + 1:02d}" for i in range(HIDDEN)]
                 writer.writerow(
-                    ["frame", "video_s", *[f"{b}_pct" for b in BUTTONS], *BUTTONS]
+                    [
+                        "frame",
+                        "video_s",
+                        *[b + "_pct" for b in BUTTONS],
+                        *BUTTONS,
+                        *units,
+                        *[f"{b}_{n}_pp" for b in BUTTONS for n in units],
+                    ]
                 )
-                while True:
-                    if demo is not None:
-                        if demo.done[0]:
-                            break
-                        pixels = demo.pixels[0]
-                    else:
-                        pixels = next(stacks, None)
-                        if pixels is None:
-                            break
-                    maps, hidden, logits = net.trace(torch.from_numpy(pixels[None]))
-                    scores = logits.sigmoid()[0].numpy()
-                    pressed = scores >= 0.5
-                    frame = view.draw(
-                        count, pixels, maps[0].numpy(), hidden[0].numpy(), scores
+                for count, pixels in enumerate(frame_stacks(video), 1):
+                    maps, hidden, scores = net.trace(pixels)
+                    distance = (
+                        verify(samples, count, scores) if epoch is not None else None
                     )
-                    pipe.write(frame.tobytes())
+                    incoming, outgoing = contribution_parts(net, maps, hidden)
+                    deltas = effects(net, outgoing)
+                    image = view.draw(
+                        count,
+                        pixels,
+                        maps,
+                        hidden,
+                        scores,
+                        incoming,
+                        outgoing,
+                        deltas,
+                        distance,
+                    )
+                    pipe.write(image.tobytes())
                     writer.writerow(
                         [
-                            count + 1,
-                            f"{count / fps:.6f}",
-                            *[f"{s * 100:.6f}" for s in scores],
-                            *pressed.astype(int),
+                            count,
+                            f"{(count - 1) / fps:.6f}",
+                            *[f"{float(s) * 100:.6f}" for s in scores],
+                            *(scores >= 0.5).astype(int),
+                            *hidden,
+                            *deltas.ravel().round(6),
                         ]
                     )
-                    count += 1
-                    if demo is not None:
-                        demo.step(pressed[None])
-                    if count % 150 == 0:
-                        print(f"Обработано кадров — {count}", flush=True)
-            if not count:
-                raise ValueError("В записи нет доступных кадров.")
+            if not count or (epoch is not None and count != len(samples)):
+                raise ValueError("Нет кадров или запись неполная.")
             movie.replace(out / movie.name)
             table.replace(out / table.name)
         return count
     finally:
-        if video is not None:
-            video.release()
+        video.release()
+
+
+def analyze_epoch(root, epoch, out=None):
+    folder = directory(root, epoch)
+    if not folder.is_dir():
+        raise FileNotFoundError(f"Нет записи эпохи {epoch} в {root}.")
+    if out and out.resolve() != folder.resolve() and (out / "samples.csv").exists():
+        raise ValueError("Укажите отдельную папку вывода за пределами другой записи.")
+    return analyze(
+        folder / "run.mkv", out or folder, folder / "weights.npz", epoch=epoch
+    )
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Разбор покадровых решений CNN")
-    parser.add_argument(
-        "run",
-        nargs="?",
+    p = argparse.ArgumentParser(
+        description="Видео решений сети. По умолчанию выбирается лидер."
+    )
+    p.add_argument("--epoch", type=int, help="Номер попытки")
+    p.add_argument(
+        "--training",
         type=Path,
-        help="Видео или папка забега. По умолчанию берётся последняя запись.",
+        default=ROOT / "logs" / "training",
+        help="Папка эксперимента",
     )
-    parser.add_argument(
-        "--demo", action="store_true", help="Запустить сеть на учебной трассе с роботом"
+    p.add_argument(
+        "run", nargs="?", type=Path, help="Отдельный прогноз по записи ручного забега"
     )
-    parser.add_argument(
-        "--out", type=Path, help="Папка для analysis.mp4 и predictions.csv"
-    )
-    parser.add_argument(
-        "--weights", type=Path, default=DEMO_WEIGHTS, help="Веса PixelCNN в формате NPZ"
-    )
-    args = parser.parse_args()
-    if args.demo and args.run:
-        parser.error("Выберите --demo или путь к записи.")
-    torch.set_num_threads(1)
+    p.add_argument("--weights", type=Path, help="Веса NPZ для отдельного прогноза")
+    p.add_argument("--out", type=Path, help="Папка для analysis.mp4 и predictions.csv")
+    args = p.parse_args()
+    if args.weights and (not args.run or args.epoch is not None):
+        p.error("Задайте либо номер эпохи, либо файл весов для отдельной записи.")
     try:
-        source = (
-            None
-            if args.demo
-            else (find_video(args.run) if args.run else latest_run(ROOT / "logs"))
-        )
-        out = args.out or (ROOT / "logs" / "demo" if args.demo else source.parent)
-        print("Входные кадры —", source or "учебная трасса")
-        count = analyze(source, out, args.weights)
+        epoch = args.epoch
+        if epoch is None and not args.weights:
+            rows = read_history(args.training)
+            if not rows:
+                raise ValueError(
+                    "Нет завершённых эпох. Сначала запустите python train.py."
+                )
+            epoch = leaders(rows)[0]["epoch"]
+        if args.run:
+            source = find_video(args.run)
+            out = args.out or source.parent
+            weights = args.weights or directory(args.training, epoch) / "weights.npz"
+            count = analyze(source, out, weights)
+        else:
+            out = args.out or directory(args.training, epoch)
+            count = analyze_epoch(args.training, epoch, out)
+        print(f"Готово. Кадров — {count}. Видео — {out / 'analysis.mp4'}")
     except (ValueError, RuntimeError, OSError, cv2.error) as exc:
-        parser.exit(1, f"Ошибка анализа — {exc}\n")
-    print(f"Готово. Кадров — {count}. Видео — {out / 'analysis.mp4'}")
+        p.exit(1, f"Ошибка анализа — {exc}\n")
 
 
 if __name__ == "__main__":
