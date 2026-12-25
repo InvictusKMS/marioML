@@ -55,6 +55,26 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def training_state(value, saved, folder=ROOT / "game"):
+    expected = saved.get("state_sha256")
+    if value is not None or not expected:
+        return input_file(value, STATES, "--state", folder)
+    # A moved or renamed start is safe only if the original bytes match.
+    for path in sorted(folder.rglob("*")):
+        if (
+            path.suffix.lower() in STATES
+            and path.is_file()
+            and digest(path) == expected
+        ):
+            print("Старт прежней серии —", path)
+            return path
+    raise ValueError(
+        f"В {folder} и подпапках нет исходного сохранения Snes9x (.000 … .009). "
+        "Укажите его через --state или перенесите веса на другой старт "
+        "через --from-training с новой папкой --out."
+    )
+
+
 def training_inputs(args, saved):
     rom = input_file(args.rom, (".sfc", ".smc"), "--rom")
     version = saved.get("version", 2)
@@ -79,7 +99,7 @@ def training_inputs(args, saved):
             )
         if not args.best_only:
             print(
-                "Старая серия сохраняет исходную оценку. Для новых наград запустите обучение с --from-training в отдельной папке."
+                "В этой серии нет бонусов за монеты и ягоды. Чтобы включить их, запустите обучение с --from-training в отдельной папке."
             )
     else:
         for key, default in (
@@ -107,7 +127,7 @@ def training_inputs(args, saved):
         config["levels_dir"] = str(folder)
         print("Карты —", ", ".join(p.name for p in states))
     else:
-        states = [input_file(args.state, STATES, "--state")]
+        states = [training_state(args.state, saved)]
         config["state_sha256"] = digest(states[0])
     initial = leader_weights(args.from_training) if args.from_training else args.weights
     if initial:

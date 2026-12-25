@@ -215,3 +215,21 @@ def test_windows_fallback_publishes_all_levels(tmp_path, monkeypatch):
     assert rows == read_history(tmp_path)
     folder = directory(tmp_path, 1) / "level_02"
     assert {x.name for x in folder.iterdir()} == {"samples.csv", "run.mkv"}
+
+
+def test_resume_finds_only_original_start_in_subfolders(tmp_path):
+    from train import digest, training_state
+
+    original = tmp_path / "start.000"
+    original.write_bytes(b"original")
+    saved = {"state_sha256": digest(original)}
+    levels = tmp_path / "levels"
+    levels.mkdir()
+    moved = original.rename(levels / "renamed.002")
+    original.write_bytes(b"different level")
+    assert training_state(None, saved, tmp_path) == moved
+    assert training_state(None, {}, tmp_path) == original
+    assert training_state(original, saved, tmp_path) == original
+    moved.write_bytes(b"overwritten")
+    with pytest.raises(ValueError, match="--state"):
+        training_state(None, saved, tmp_path)
