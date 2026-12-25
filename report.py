@@ -20,7 +20,10 @@ def build_report(root, rows):
         raise ValueError("Пока нет завершённых забегов.")
     winner = leaders(rows)[0]
     gameplay = current_movie(root, winner)
+    config = root / "experiment.json"
     data = {
+        "transferred": config.is_file()
+        and "init_sha256" in json.loads(config.read_text(encoding="utf-8")),
         "rows": rows,
         "best": winner["epoch"],
         "gameplay": gameplay.name if gameplay else None,

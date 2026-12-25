@@ -43,6 +43,11 @@ def publish_attempt(folder: Path, dest: Path):
     marker.touch(exist_ok=False)
     for name in ("weights.npz", "samples.csv", "run.mkv"):
         retry_locked(shutil.copyfile, folder / name, dest / name)
+    for level in folder.glob("level_*"):
+        target = dest / level.name
+        retry_locked(target.mkdir)
+        for name in ("samples.csv", "run.mkv"):
+            retry_locked(shutil.copyfile, level / name, target / name)
     # read_history and report.py only see the attempt after this final rename.
     partial = dest / "summary.tmp"
     retry_locked(shutil.copyfile, folder / "summary.json", partial)

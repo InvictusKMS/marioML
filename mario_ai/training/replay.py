@@ -6,14 +6,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import cv2
+import numpy as np
 
-from mario_ai.models.pixel import BUTTONS
-from mario_ai.training.session import directory
+from mario_ai.models.pixel import BUTTONS, PixelCNN
+from mario_ai.strip import HEIGHT, WIDTH, decision_strip
+from mario_ai.training.session import directory, level_folder
 from mario_ai.training.storage import retry_locked
-from mario_ai.video import encoder
+from mario_ai.video import encoder, frame_stacks, verify
 
 
-def replay(game, samples, row, target):
+def _decisions(samples, row):
     """Never publish a different trajectory under the original winner's name."""
     with samples.open(encoding="utf-8", newline="") as source:
         reader = csv.DictReader(source)
@@ -25,19 +27,32 @@ def replay(game, samples, row, target):
         decisions = list(reader)
     if not decisions or len(decisions) != row["frames"]:
         raise ValueError(f"Неполный журнал нажатий в {samples}.")
+    return decisions
+
+
+def _emit_run(game, folder, run, pipe, net, width, height, index, total):
+    decisions = _decisions(folder / "samples.csv", run)
     _, state = game.reset()
-    height, width, _ = game.color_frame().shape
-    fps = 50 if game.pal else 60
     count = 0
-    with encoder(target, fps, native_size=(width, height)) as pipe:
+    video = None
+    if net is not None:
+        video = cv2.VideoCapture(str(folder / "run.mkv"))
+        stacks = frame_stacks(video)
+        body = np.zeros((height, WIDTH, 3), np.uint8)
 
-        def write_frame(rgb):
-            nonlocal count
-            if rgb.shape[:2] != (height, width):
-                rgb = cv2.resize(rgb, (width, height), interpolation=cv2.INTER_NEAREST)
+    def write_frame(rgb):
+        nonlocal count
+        if rgb.shape[:2] != (height, width):
+            rgb = cv2.resize(rgb, (width, height), interpolation=cv2.INTER_NEAREST)
+        if net is None:
             pipe.write(rgb.tobytes())
-            count += 1
+        else:
+            body[:, :width] = rgb
+            pipe.write(strip)
+            pipe.write(memoryview(body))
+        count += 1
 
+    try:
         for i, sample in enumerate(decisions, 1):
             error = f"Повтор разошёлся с журналом на шаге {i}. Проверьте игру, сохранение и ядро."
             if (
@@ -52,8 +67,15 @@ def replay(game, samples, row, target):
             keys = [sample.get(b) for b in BUTTONS]
             if any(key not in ("0", "1") for key in keys):
                 raise ValueError(f"Некорректные кнопки на шаге {i}.")
+            if net is not None:
+                inputs = next(stacks, None)
+                if inputs is None:
+                    raise ValueError("Не хватает кадров в run.mkv для схемы сети.")
+                _, hidden, scores = net.trace(inputs)
+                verify(decisions, i, scores)
+                strip = decision_strip(net, hidden, scores, index, total).tobytes()
             _, state = game.step([key == "1" for key in keys], on_frame=write_frame)
-            expected = row["reason"] if i == len(decisions) else ""
+            expected = run["reason"] if i == len(decisions) else ""
             if (
                 state.x != int(sample["next_x"])
                 or state.y != int(sample["next_y"])
@@ -62,9 +84,54 @@ def replay(game, samples, row, target):
                 != (None if expected in ("", "stalled", "timeout") else expected)
             ):
                 raise ValueError(error)
+    finally:
+        if video is not None:
+            video.release()
+    return count
+
+
+def replay(game, samples, row, target):
+    """Recreate every level in order with the exact policy that earned the score."""
+    base = samples.parent
+    weights = base / "weights.npz"
+    net = PixelCNN.load(weights) if weights.is_file() else None
+    if net is None:
+        print("Нет весов для схемы. Записываю только игру.")
+    runs = row.get("runs", [row])
+    if "runs" in row:
+        game.select_level(0)
+    game.reset()
+    height, width, _ = game.color_frame().shape
+    fps = 50 if game.pal else 60
+    count = 0
+    with encoder(
+        target,
+        fps,
+        native_size=(width, height),
+        strip_size=(WIDTH, HEIGHT) if net else None,
+    ) as pipe:
+        for index, run in enumerate(runs):
+            if "runs" in row:
+                game.select_level(index)
+            count += _emit_run(
+                game,
+                level_folder(base, index),
+                run,
+                pipe,
+                net,
+                width,
+                height,
+                index,
+                len(runs),
+            )
     if not count or not target.stat().st_size:
         raise RuntimeError("Эмулятор не записал кадры.")
-    return {"video_frames": count, "fps": fps, "native_size": [width, height]}
+    return {
+        "video_frames": count,
+        "fps": fps,
+        "native_size": [width, height],
+        "decisions": net is not None,
+    }
 
 
 def current_movie(root: Path, winner):
@@ -73,6 +140,11 @@ def current_movie(root: Path, winner):
         info = json.loads((root / "best.json").read_text(encoding="utf-8"))
         if not isinstance(info, dict) or any(
             info.get(k) != v for k, v in winner.items()
+        ):
+            return None
+        if (
+            not info.get("decisions")
+            and (directory(root, winner["epoch"]) / "weights.npz").is_file()
         ):
             return None
         path = root / info["video"]

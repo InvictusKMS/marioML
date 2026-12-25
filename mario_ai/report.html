@@ -66,10 +66,17 @@ aside p{margin:8px 0}
   <button id="color" hidden>▶ Лидер в цвете · Full HD</button>
  </nav>
  <p id="origin" class="muted"></p>
- <div class="actions"><a id="raw">Видео 84×84</a><a id="sample">Нажатия и координаты</a><a id="npz">Веса NPZ</a><button id="mp4">Смотреть забег со схемой</button></div>
+ <p id="pickups" class="up"></p>
+ <div id="courses" hidden>
+  <div class="scroll" style="margin:16px 0">
+   <table><thead><tr><th>Уровень</th><th>Путь вправо</th><th>Монеты</th><th>Ягоды</th><th>Бонус</th><th>Оценка</th><th>Итог</th></tr></thead><tbody id="runs"></tbody></table>
+  </div>
+  <label>Материалы уровня <select id="level"></select></label>
+ </div>
+ <div class="actions"><a id="raw">Видео 84×84</a><a id="sample">Нажатия и координаты</a><a id="npz">Веса NPZ</a><button id="mp4">Подробная схема</button></div>
  <video controls muted playsinline id="movie" hidden style="width:100%;margin-top:18px;border-radius:8px"></video>
  <p class="down" hidden id="missing"></p>
- <div class="actions"><small>Если видео со схемой ещё нет, создайте его из папки проекта</small><code id="command"></code></div>
+ <div class="actions"><small>Если подробной схемы ещё нет, создайте его из папки проекта</small><code id="command"></code></div>
 </section>
 <section>
  <div class="line"><h2>Как изменились веса</h2><button id="export">Скачать все веса в CSV ↓</button></div>
@@ -82,7 +89,7 @@ aside p{margin:8px 0}
  <p class="muted" id="diff"></p>
  <div class="inspection">
   <div class="scroll">
-   <table><thead><tr><th>Параметр</th><th id="colA"></th><th id="colB"></th><th>Разница</th></tr></thead><tbody></tbody></table>
+   <table><thead><tr><th>Параметр</th><th id="colA"></th><th id="colB"></th><th>Разница</th></tr></thead><tbody id="weights"></tbody></table>
    <div class="line" style="margin-top:14px"><button id="prevPage">← Назад</button><span class="muted" id="page"></span><button id="nextPage">Далее →</button></div>
   </div>
   <aside>
@@ -179,21 +186,39 @@ function choose(i){
  epoch=clamp(i);
  const r=rows[epoch-1],dir='epoch_'+String(epoch).padStart(4,'0')+'/';
  $('epoch').value=epoch;$('back').disabled=epoch===1;$('forward').disabled=epoch===n;
- const stats=[['Дистанция',r.distance_px+' px'],['Время',fmt(r.elapsed_s)+' с'],['Оценка',fmt(r.fitness)],['Итог',reasons[r.reason]||r.reason],['Рекорд серии',records[n-1]+' px']];
+ const stats=[[r.runs?'Сумма дистанций':'Дистанция',r.distance_px+' px'],['Время',fmt(r.elapsed_s)+' с'],['Оценка',fmt(r.fitness)],[r.runs?'Пройдено':'Итог',r.runs?r.goals+' / '+r.runs.length:reasons[r.reason]||r.reason],['Рекорд серии',records[n-1]+' px']];
  $('stats').replaceChildren();
  for(const [label,value] of stats){
   const wrap=document.createElement('div'),title=document.createElement('small'),v=document.createElement('b');
   title.textContent=label;v.textContent=value;wrap.append(title,v);$('stats').append(wrap);
  }
- $('origin').textContent=r.parent_a?'Родители №'+r.parent_a+' и №'+r.parent_b+'　·　Масштаб мутации '+fmt(r.sigma):'Начальная сеть со случайными весами';
+ const lineage=r.parent_a===r.parent_b?'Мутация сети №'+r.parent_a:'Родители №'+r.parent_a+' и №'+r.parent_b;
+ $('origin').textContent=r.parent_a?lineage+'　·　Масштаб мутации '+fmt(r.sigma):data.transferred && epoch===1?'Стартовые веса перенесены из другой серии':'Начальная сеть со случайными весами';
  $('parent').hidden=!r.parent_a;$('parent').textContent='С родителем №'+r.parent_a;
- $('raw').href=dir+'run.mkv';
- const player=$('movie');
- player.onerror=null;player.pause();player.hidden=true;$('missing').hidden=true;
- player.removeAttribute('src');player.load();
- $('mp4').onclick=()=>showMovie(dir+'analysis.mp4');
- $('sample').href=dir+'samples.csv';$('npz').href=dir+'weights.npz';
- $('command').textContent='python analyze.py --epoch '+epoch+data.commandSuffix;
+ $('pickups').textContent=r.coins_gained===undefined?'':'Монеты — '+r.coins_gained+'　·　Ягоды — '+r.berries_eaten+'　·　Бонус за сбор +'+fmt(r.pickup_reward);
+ $('npz').href=dir+'weights.npz';
+ const selector=$('level'),previous=selector.selectedIndex;
+ $('courses').hidden=!r.runs;selector.replaceChildren();$('runs').replaceChildren();
+ (r.runs||[]).forEach((run,k)=>{
+  selector.add(new Option((k+1)+'. '+run.name,k));
+  const tr=$('runs').insertRow();
+  for(const value of [run.name,run.distance_px+' px',run.coins_gained,run.berries_eaten,'+'+run.pickup_reward,fmt(run.fitness),reasons[run.reason]||run.reason])tr.insertCell().textContent=value;
+  tr.onclick=()=>{selector.selectedIndex=k;selector.onchange()};
+ });
+ if(previous>=0 && previous<selector.length)selector.selectedIndex=previous;
+ selector.onchange=()=>{
+  const level=Math.max(1,selector.selectedIndex+1);
+  const runDir=dir+(level===1?'':'level_'+String(level).padStart(2,'0')+'/');
+  const player=$('movie');
+  player.onerror=null;player.pause();player.hidden=true;$('missing').hidden=true;
+  player.removeAttribute('src');player.load();
+  $('raw').href=runDir+'run.mkv';
+  $('sample').href=runDir+'samples.csv';
+  $('mp4').onclick=()=>showMovie(runDir+'analysis.mp4');
+  $('command').textContent='python analyze.py --epoch '+epoch+(level===1?'':' --level '+level)+data.commandSuffix;
+  Array.from($('runs').rows).forEach((tr,k)=>tr.classList.toggle('selected',k+1===level));
+ };
+ selector.onchange();
  plot($('distance'),distances);compare();
 }
 function compare(){
@@ -210,7 +235,7 @@ function compare(){
 }
 function inspect(p){
  selected=p;
- document.querySelectorAll('tbody tr').forEach(tr=>tr.classList.toggle('selected',+tr.dataset.id===p.id));
+ document.querySelectorAll('#weights tr').forEach(tr=>tr.classList.toggle('selected',+tr.dataset.id===p.id));
  const [layer,kind]=p.key.split('.'), [unit,input]=p.index;
  let label=labels[layer]+' · '+(kind==='weight'?'вес':'смещение');
  if(layer==='buttons')label+=' · '+buttons[unit]+(input===undefined?'':' от нейрона N'+String(input+1).padStart(2,'0'));
@@ -219,7 +244,7 @@ function inspect(p){
  plot($('trajectory'),rows.map(r=>weights(r.epoch)[p.id]),true);
 }
 function fillTable(){
- const tbody=document.querySelector('tbody'),start=page*limit;
+ const tbody=$('weights'),start=page*limit;
  tbody.replaceChildren();
  for(const p of view.slice(start,start+limit)){
   const tr=tbody.insertRow();tr.dataset.id=p.id;tr.tabIndex=0;
@@ -239,7 +264,8 @@ $('export').onclick=()=>{
  setTimeout(()=>URL.revokeObjectURL(link.href),5000);
 };
 $('epoch').max=$('base').max=n;
-$('count').textContent='Забегов — '+fmt(n)+'　·　Смертей — '+fmt(rows.filter(r=>r.died).length)+'　·　Финишей — '+fmt(rows.filter(r=>r.reason==='goal').length);
+const attempts=rows.flatMap(r=>r.runs||[r]);
+$('count').textContent='Сетей — '+fmt(n)+'　·　Забегов — '+fmt(attempts.length)+'　·　Смертей — '+fmt(attempts.filter(r=>r.died).length)+'　·　Финишей — '+fmt(attempts.filter(r=>r.reason==='goal').length);
 $('best').textContent='Лидер №'+data.best;$('best').onclick=()=>choose(data.best);
 $('epoch').onchange=e=>choose(+e.target.value);$('base').onchange=e=>{base=+e.target.value;compare()};
 $('back').onclick=()=>choose(epoch-1);$('forward').onclick=()=>choose(epoch+1);

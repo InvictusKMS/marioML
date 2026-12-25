@@ -15,6 +15,9 @@ class GameState:
     coins: int
     paused: bool
     goal_timer: int
+    red_berries: int = 0
+    pink_berries: int = 0
+    eating_berry: int = 0
 
     @classmethod
     def from_wram(cls, data: bytes) -> "GameState":
@@ -30,6 +33,10 @@ class GameState:
             coins=data[0x0DBF],
             paused=bool(data[0x13D4]),
             goal_timer=data[0x1493],
+            # Short manual capture buffers from the original recorder end at $1493.
+            red_berries=data[0x18D4] if len(data) > 0x18D4 else 0,
+            pink_berries=data[0x18D5] if len(data) > 0x18D5 else 0,
+            eating_berry=data[0x18D6] if len(data) > 0x18D6 else 0,
         )
 
     @property
@@ -84,3 +91,37 @@ class DistanceTracker:
         self.distance = max(self.distance, self.progress)
         self.path += abs(dx)
         return dx
+
+
+@dataclass
+class Pickups:
+    """Changes since reset, never rewards for the contents of the save state."""
+
+    coins: int = 0
+    berries: int = 0
+
+    def update(self, previous: GameState, current: GameState):
+        if not (previous.in_level and current.in_level) or (
+            previous.level,
+            previous.room,
+        ) != (current.level, current.room):
+            return
+        # One coin can reach the HUD per SNES tick (two ticks per decision).
+        # In particular 99 -> 0 means an extra life, not a loss of coins.
+        earned = (current.coins - previous.coins) % 100
+        if 0 < earned <= 2 and max(previous.coins, current.coins) < 100:
+            self.coins += earned
+        # The red and pink counters wrap on the tenth and second berry.
+        # Green fruit adds time instead and clears the in-mouth type on swallow.
+        for a, b, mod in (
+            (previous.red_berries, current.red_berries, 10),
+            (previous.pink_berries, current.pink_berries, 2),
+        ):
+            if a < mod and b < mod and (b - a) % mod == 1:
+                self.berries += 1
+        if (
+            previous.eating_berry == 3
+            and current.eating_berry == 0
+            and not current.died
+        ):
+            self.berries += 1

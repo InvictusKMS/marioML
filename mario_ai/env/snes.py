@@ -67,8 +67,10 @@ class GameInfo(c.Structure):
 class Snes:
     """A single loaded ROM. Callback references must live as long as the core."""
 
-    def __init__(self, library: Path, rom: Path, state: Path):
-        self.initial = snapshot(state)
+    def __init__(self, library: Path, rom: Path, state: Path | list[Path]):
+        paths = state if isinstance(state, list) else [state]
+        self.snapshots = [snapshot(path) for path in paths]
+        self.select_level(0)
         data = rom.read_bytes()
         if not 65536 <= len(data) <= 8 * 1024 * 1024 + 512:
             raise ValueError("Нужен распакованный файл игры .sfc или .smc.")
@@ -146,7 +148,7 @@ class Snes:
             lib.retro_set_controller_port_device(0, 1)
             self.pal = lib.retro_get_region() == 1
             self.ram = lib.retro_get_memory_data(2)  # RETRO_MEMORY_SYSTEM_RAM
-            if not self.ram or lib.retro_get_memory_size(2) < 0x1494:
+            if not self.ram or lib.retro_get_memory_size(2) < 0x18D7:
                 raise RuntimeError("Ядро не предоставило память SNES.")
         except BaseException:
             self.close()
@@ -161,6 +163,9 @@ class Snes:
 
     def __exit__(self, *_):
         self.close()
+
+    def select_level(self, index):
+        self.initial = self.snapshots[index]
 
     def reset(self):
         self.decision = 0
@@ -178,7 +183,7 @@ class Snes:
         return self.image(), state
 
     def state(self):
-        return GameState.from_wram(c.string_at(self.ram, 0x1494))
+        return GameState.from_wram(c.string_at(self.ram, 0x18D7))
 
     def _pixels(self):
         if self.frame is None:

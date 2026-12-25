@@ -21,3 +21,9 @@ data/
 *.00[0-9]
 *.state
 snes9x_libretro.*
+!/game/levels/
+!/game/test/
+/game/levels/*
+/game/test/*
+!/game/levels/README.md
+!/game/test/README.md

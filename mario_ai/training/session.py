@@ -2,6 +2,7 @@
 
 import csv
 import json
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,8 +10,14 @@ import cv2
 import numpy as np
 
 from mario_ai.models.pixel import BUTTONS, SIZE, STACK, PixelCNN
-from mario_ai.perception.tracking import DistanceTracker
-from mario_ai.training.evolution import candidate, fitness, leaders
+from mario_ai.perception.tracking import DistanceTracker, Pickups
+from mario_ai.training.evolution import (
+    BERRY_REWARD,
+    COIN_REWARD,
+    candidate,
+    fitness,
+    leaders,
+)
 from mario_ai.training.storage import prepare_destination, publish_attempt, retry_locked
 
 FPS = 30
@@ -46,13 +53,17 @@ def save_history(root, rows):
 def _write_history(root, rows):
     tmp = root / "history.tmp"
     with tmp.open("w", encoding="utf-8", newline="") as file:
-        table = csv.DictWriter(file, fieldnames=list(rows[0]))
+        fields = list(dict.fromkeys(k for row in rows for k in row if k != "runs"))
+        table = csv.DictWriter(file, fieldnames=fields, extrasaction="ignore")
         table.writeheader()
         table.writerows(rows)
     tmp.replace(root / "history.csv")
 
 
-def episode(game, net, folder, limit, stall):
+def episode(
+    game, net, folder, limit, stall, coin_reward=COIN_REWARD, berry_reward=BERRY_REWARD
+):
+    pickups = Pickups()
     image, state = game.reset()
     stack = np.repeat(image[None], STACK, axis=0)
     tracker = DistanceTracker()
@@ -92,6 +103,9 @@ def episode(game, net, folder, limit, stall):
                     "distance_px",
                     "path_px",
                     "event",
+                    "coins_gained",
+                    "berries_eaten",
+                    "pickup_reward",
                 ]
             )
             for step in range(1, limit * FPS + 1):
@@ -100,6 +114,8 @@ def episode(game, net, folder, limit, stall):
                 _, _, scores = net.trace(stack)
                 actions = scores >= 0.5
                 image, after = game.step(actions)
+                pickups.update(state, after)
+                reward = pickups.coins * coin_reward + pickups.berries * berry_reward
                 old = tracker.distance
                 tracker.update(after, step / FPS)
                 if tracker.distance > old or not after.in_level:
@@ -127,6 +143,9 @@ def episode(game, net, folder, limit, stall):
                         tracker.distance,
                         tracker.path,
                         event or "",
+                        pickups.coins,
+                        pickups.berries,
+                        reward,
                     ]
                 )
                 if event:
@@ -152,12 +171,84 @@ def episode(game, net, folder, limit, stall):
         "frames": step,
         "reason": reason,
         "died": reason == "death",
-        "fitness": round(fitness(tracker.distance, step / FPS, reason), 6),
+        "coins_gained": pickups.coins,
+        "berries_eaten": pickups.berries,
+        "pickup_reward": reward,
+        "fitness": round(fitness(tracker.distance, step / FPS, reason, reward), 6),
         "skipped_jumps": tracker.skipped_jumps,
     }
 
 
-def train(game, root, epochs, config, *, on_leader=None):
+def level_folder(folder, index):
+    # Keep the first run at the familiar location for single-level tools.
+    return folder if index == 0 else folder / f"level_{index + 1:02d}"
+
+
+def evaluate(game, net, folder, config):
+    legacy = config.get("version") == 1
+    rewards = (
+        (0, 0)
+        if legacy
+        else (
+            config.get("coin_reward", COIN_REWARD),
+            config.get("berry_reward", BERRY_REWARD),
+        )
+    )
+    levels = config.get("levels", [])
+    if not levels:
+        return episode(game, net, folder, config["limit"], config["stall"], *rewards)
+    runs = []
+    for index, level in enumerate(levels):
+        game.select_level(index)
+        target = level_folder(folder, index)
+        target.mkdir(exist_ok=True)
+        result = episode(game, net, target, config["limit"], config["stall"], *rewards)
+        runs.append({"name": level["name"], **result})
+    scores = [r["fitness"] for r in runs]
+    goals = sum(r["reason"] == "goal" for r in runs)
+    totals = {
+        key: sum(r[key] for r in runs)
+        for key in (
+            "frames",
+            "distance_px",
+            "path_px",
+            "progress_px",
+            "skipped_jumps",
+            "coins_gained",
+            "berries_eaten",
+            "pickup_reward",
+        )
+    }
+    return {
+        **totals,
+        "elapsed_s": round(sum(r["elapsed_s"] for r in runs), 4),
+        "reason": "goal" if goals == len(runs) else "series",
+        "goals": goals,
+        "died": any(r["died"] for r in runs),
+        "fitness": round(0.75 * sum(scores) / len(scores) + 0.25 * min(scores), 6),
+        "runs": runs,
+    }
+
+
+def leader_weights(root):
+    rows = read_history(root)
+    if not rows:
+        raise ValueError(f"Нет завершённых эпох в {root}.")
+    return directory(root, leaders(rows)[0]["epoch"]) / "weights.npz"
+
+
+def publish_weights(root, winner):
+    # Even a headless --no-render training run exports a portable checkpoint.
+    try:
+        with TemporaryDirectory(dir=root, ignore_cleanup_errors=True) as tmp:
+            path = Path(tmp) / "best.npz"
+            shutil.copyfile(directory(root, winner["epoch"]) / "weights.npz", path)
+            retry_locked(path.replace, root / path.name)
+    except OSError as exc:
+        print(f"Не удалось обновить best.npz — {exc}. Веса есть в папке эпохи.")
+
+
+def train(game, root, epochs, config, *, on_leader=None, initial=None):
     root.mkdir(parents=True, exist_ok=True)
     metadata = root / "experiment.json"
     if metadata.exists() and any(root.glob("epoch_*")):
@@ -178,17 +269,26 @@ def train(game, root, epochs, config, *, on_leader=None):
 
     if rows:
         save_history(root, rows)
+        publish_weights(root, leaders(rows)[0])
         if on_leader:
             on_leader(leaders(rows)[0])
     for i in range(len(rows) + 1, epochs + 1):
         dest = directory(root, i)
         prepare_destination(dest)
-        net, parents, sigma = candidate(i, config["seed"], rows, load)
+        warm = bool(config.get("init_sha256"))
+        if i == 1 and warm:
+            if initial is None:
+                raise ValueError(
+                    "Для первой эпохи повторите --from-training или --weights."
+                )
+            net, parents, sigma = PixelCNN.load(initial), [], 0.0
+        else:
+            net, parents, sigma = candidate(i, config["seed"], rows, load, warm=warm)
         with TemporaryDirectory(dir=root, ignore_cleanup_errors=True) as tmp:
             folder = Path(tmp) / "attempt"
             folder.mkdir()
             net.save(folder / "weights.npz")
-            metrics = episode(game, net, folder, config["limit"], config["stall"])
+            metrics = evaluate(game, net, folder, config)
             row = {
                 "epoch": i,
                 **metrics,
@@ -203,10 +303,17 @@ def train(game, root, epochs, config, *, on_leader=None):
         rows.append(row)
         save_history(root, rows)
         winner = leaders(rows)[0]
+        result = (
+            f"финишей {row['goals']}/{len(row['runs'])}"
+            if "runs" in row
+            else row["reason"]
+        )
         print(
-            f"Эпоха {i}/{epochs}  |  {row['distance_px']} px  |  {row['elapsed_s']:.2f} с  |  {row['reason']}  |  оценка {row['fitness']:.2f}  |  лидер №{winner['epoch']}",
+            f"Эпоха {i}/{epochs}  |  {row['distance_px']} px  |  {row['elapsed_s']:.2f} с  |  {result}  |  монет {row['coins_gained']}, ягод {row['berries_eaten']}  |  оценка {row['fitness']:.2f}  |  лидер №{winner['epoch']}",
             flush=True,
         )
-        if on_leader and winner["epoch"] == i:
-            on_leader(winner)
+        if winner["epoch"] == i:
+            publish_weights(root, winner)
+            if on_leader:
+                on_leader(winner)
     return rows
