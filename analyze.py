@@ -3,14 +3,11 @@
 import argparse
 import csv
 import json
-import subprocess
 from collections import deque
-from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import cv2
-import imageio_ffmpeg
 import numpy as np
 
 from mario_ai.config import ROOT
@@ -24,6 +21,7 @@ from mario_ai.models.pixel import (
 )
 from mario_ai.training.evolution import leaders
 from mario_ai.training.session import FPS, directory, read_history
+from mario_ai.video import encoder
 from mario_ai.visualization import Dashboard
 
 
@@ -49,44 +47,6 @@ def frame_stacks(video):
         while len(history) < STACK:
             history.appendleft(gray)
         yield np.stack(history)
-
-
-@contextmanager
-def encoder(path: Path, fps: float):
-    cmd = [
-        imageio_ffmpeg.get_ffmpeg_exe(),
-        "-loglevel",
-        "error",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgb24",
-        "-s",
-        "1920x1080",
-        "-r",
-        str(fps),
-        "-i",
-        "-",
-        "-an",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "17",
-        "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        "+faststart",
-        str(path),
-    ]
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as process:
-        try:
-            yield process.stdin
-        finally:
-            process.stdin.close()
-    if process.returncode:
-        raise RuntimeError(f"FFmpeg завершился с кодом {process.returncode}")
 
 
 def effects(net, outgoing):

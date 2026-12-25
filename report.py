@@ -11,15 +11,19 @@ import numpy as np
 from mario_ai.config import ROOT
 from mario_ai.models.pixel import SHAPES, PixelCNN
 from mario_ai.training.evolution import leaders
+from mario_ai.training.replay import current_movie
 from mario_ai.training.session import directory, read_history
 
 
 def build_report(root, rows):
     if not rows:
         raise ValueError("Пока нет завершённых забегов.")
+    winner = leaders(rows)[0]
+    gameplay = current_movie(root, winner)
     data = {
         "rows": rows,
-        "best": leaders(rows)[0]["epoch"],
+        "best": winner["epoch"],
+        "gameplay": gameplay.name if gameplay else None,
         "shapes": SHAPES,
         "commandSuffix": ""
         if root.resolve() == (ROOT / "logs" / "training").resolve()

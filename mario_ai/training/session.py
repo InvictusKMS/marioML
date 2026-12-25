@@ -2,7 +2,6 @@
 
 import csv
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,6 +11,7 @@ import numpy as np
 from mario_ai.models.pixel import BUTTONS, SIZE, STACK, PixelCNN
 from mario_ai.perception.tracking import DistanceTracker
 from mario_ai.training.evolution import candidate, fitness, leaders
+from mario_ai.training.storage import prepare_destination, publish_attempt, retry_locked
 
 FPS = 30
 
@@ -36,16 +36,20 @@ def read_history(root: Path):
 
 
 def save_history(root, rows):
+    try:
+        _write_history(root, rows)
+    except PermissionError:
+        # This CSV is a derived index. A locked spreadsheet must not stop play.
+        print("Закройте history.csv для обновления таблицы. Забеги сохранены.")
+
+
+def _write_history(root, rows):
     tmp = root / "history.tmp"
     with tmp.open("w", encoding="utf-8", newline="") as file:
         table = csv.DictWriter(file, fieldnames=list(rows[0]))
         table.writeheader()
         table.writerows(rows)
-    try:
-        tmp.replace(root / "history.csv")
-    except PermissionError:
-        # Excel can hold the previous CSV open. Epoch summaries remain authoritative.
-        print("Закройте history.csv для обновления таблицы. Забеги сохранены.")
+    tmp.replace(root / "history.csv")
 
 
 def episode(game, net, folder, limit, stall):
@@ -74,8 +78,8 @@ def episode(game, net, folder, limit, stall):
                 [
                     "frame",
                     "video_s",
-                    "x",
-                    "y",
+                    "x_px",
+                    "y_px",
                     "lives",
                     "coins",
                     "mode",
@@ -153,7 +157,7 @@ def episode(game, net, folder, limit, stall):
     }
 
 
-def train(game, root, epochs, config):
+def train(game, root, epochs, config, *, on_leader=None):
     root.mkdir(parents=True, exist_ok=True)
     metadata = root / "experiment.json"
     if metadata.exists() and any(root.glob("epoch_*")):
@@ -166,7 +170,7 @@ def train(game, root, epochs, config):
             raise ValueError("Нет experiment.json. Выберите другую папку --out.")
         tmp_config = root / "experiment.tmp"
         tmp_config.write_text(json.dumps(config, indent=2), encoding="utf-8")
-        tmp_config.replace(metadata)
+        retry_locked(tmp_config.replace, metadata)
     rows = read_history(root)
 
     def load(i):
@@ -174,12 +178,13 @@ def train(game, root, epochs, config):
 
     if rows:
         save_history(root, rows)
+        if on_leader:
+            on_leader(leaders(rows)[0])
     for i in range(len(rows) + 1, epochs + 1):
         dest = directory(root, i)
-        if dest.exists():
-            raise FileExistsError(f"Папка {dest} уже существует.")
+        prepare_destination(dest)
         net, parents, sigma = candidate(i, config["seed"], rows, load)
-        with TemporaryDirectory(dir=root) as tmp:
+        with TemporaryDirectory(dir=root, ignore_cleanup_errors=True) as tmp:
             folder = Path(tmp) / "attempt"
             folder.mkdir()
             net.save(folder / "weights.npz")
@@ -194,7 +199,7 @@ def train(game, root, epochs, config):
             (folder / "summary.json").write_text(
                 json.dumps(row, indent=2), encoding="utf-8"
             )
-            os.rename(folder, dest)
+            publish_attempt(folder, dest)
         rows.append(row)
         save_history(root, rows)
         winner = leaders(rows)[0]
@@ -202,4 +207,6 @@ def train(game, root, epochs, config):
             f"Эпоха {i}/{epochs}  |  {row['distance_px']} px  |  {row['elapsed_s']:.2f} с  |  {row['reason']}  |  оценка {row['fitness']:.2f}  |  лидер №{winner['epoch']}",
             flush=True,
         )
+        if on_leader and winner["epoch"] == i:
+            on_leader(winner)
     return rows

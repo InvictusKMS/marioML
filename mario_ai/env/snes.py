@@ -180,17 +180,23 @@ class Snes:
     def state(self):
         return GameState.from_wram(c.string_at(self.ram, 0x1494))
 
-    def image(self):
+    def _pixels(self):
         if self.frame is None:
             raise RuntimeError("Не получен кадр от Snes9x.")
         raw, w, h, pitch = self.frame
-        packed = (
+        return (
             np.frombuffer(raw, np.uint8).reshape(h, pitch)[:, : 2 * w].reshape(h, w, 2)
         )
-        gray = cv2.cvtColor(packed, cv2.COLOR_BGR5652GRAY)
+
+    def image(self):
+        gray = cv2.cvtColor(self._pixels(), cv2.COLOR_BGR5652GRAY)
         return cv2.resize(gray, (SIZE, SIZE), interpolation=cv2.INTER_AREA)
 
-    def step(self, buttons):
+    def color_frame(self):
+        """Full framebuffer from the core, before grayscale and downsampling."""
+        return cv2.cvtColor(self._pixels(), cv2.COLOR_BGR5652RGB)
+
+    def step(self, buttons, *, on_frame=None):
         # Libretro SNES joypad IDs for Right, Y, B. 30 decisions per second.
         self.keys = sum(
             1 << bit for bit, down in zip((7, 1, 0), buttons, strict=True) if down
@@ -200,6 +206,8 @@ class Snes:
         ticks = 1 if self.pal and self.decision % 3 == 0 else 2
         for _ in range(ticks):
             self.core.retro_run()
+            if on_frame is not None:
+                on_frame(self.color_frame())
             state = self.state()
             if state.finish_reason:
                 break

@@ -235,3 +235,69 @@ def test_recover_invalid_initial_state(tmp_path):
         len(train(Observations(), tmp_path, 2, {**CONFIG, "state_sha256": "changed"}))
         == 2
     )
+
+
+@pytest.mark.parametrize("failures", [2, 5])
+def test_windows_access_denied_can_retry_or_copy(tmp_path, monkeypatch, failures):
+    from mario_ai.training import storage
+
+    real_rename = storage.os.rename
+    attempts = []
+
+    def locked(src, dest):
+        if src.name == "attempt" and dest.name == "epoch_0002":
+            attempts.append(1)
+            if len(attempts) <= failures:
+                raise PermissionError(13, "[WinError 5] Access is denied")
+        return real_rename(src, dest)
+
+    monkeypatch.setattr(storage.time, "sleep", lambda _: None)
+    monkeypatch.setattr(storage.os, "rename", locked)
+    rows = train(Observations(), tmp_path, 3, CONFIG)
+    assert read_history(tmp_path) == rows and len(rows) == 3
+    assert len(attempts) == min(failures + 1, 5)
+    second = directory(tmp_path, 2)
+    assert {p.name for p in second.iterdir()} == {
+        "run.mkv",
+        "samples.csv",
+        "summary.json",
+        "weights.npz",
+    }
+    PixelCNN.load(second / "weights.npz")
+    assert train(Observations(), tmp_path, 4, CONFIG)[:3] == rows
+
+
+def test_partial_publication_is_ignored_then_preserved(tmp_path, monkeypatch):
+    from mario_ai.training import storage
+
+    def denied(*args):
+        raise PermissionError("locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.time, "sleep", lambda _: None)
+        patch.setattr(storage.os, "rename", denied)
+        patch.setattr(storage.shutil, "copyfile", denied)
+        with pytest.raises(PermissionError):
+            train(Observations(), tmp_path, 1, CONFIG)
+    assert read_history(tmp_path) == []
+    train(Observations(), tmp_path, 1, CONFIG)
+    assert len(list(tmp_path.glob(".unfinished-epoch_0001-*"))) == 1
+    assert len(read_history(tmp_path)) == 1
+
+
+def test_record_hook_only_runs_for_new_or_resumed_leader(tmp_path):
+    notified = []
+    rows = train(Observations(), tmp_path, 7, CONFIG, on_leader=notified.append)
+    expected = [r for i, r in enumerate(rows, 1) if r == leaders(rows[:i])[0]]
+    assert notified == expected
+    train(Observations(), tmp_path, 7, CONFIG, on_leader=notified.append)
+    assert notified == expected + [leaders(rows)[0]]
+
+
+def test_raw_rgb565_color_respects_row_padding():
+    game = object.__new__(Snes)
+    game.frame = (bytes.fromhex("00 f8 e0 07 00 00 1f 00 ff ff 00 00"), 2, 2, 6)
+    assert game.color_frame().tolist() == [
+        [[248, 0, 0], [0, 252, 0]],
+        [[0, 0, 248], [248, 252, 248]],
+    ]

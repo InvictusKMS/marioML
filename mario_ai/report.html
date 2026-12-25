@@ -63,11 +63,12 @@ aside p{margin:8px 0}
   <button id="back" aria-label="Предыдущая эпоха">←</button>
   <button id="forward" aria-label="Следующая эпоха">→</button>
   <button id="best" class="primary"></button><button id="last">Последняя</button>
+  <button id="color" hidden>▶ Лидер в цвете · Full HD</button>
  </nav>
  <p id="origin" class="muted"></p>
  <div class="actions"><a id="raw">Видео 84×84</a><a id="sample">Нажатия и координаты</a><a id="npz">Веса NPZ</a><button id="mp4">Смотреть забег со схемой</button></div>
  <video controls muted playsinline id="movie" hidden style="width:100%;margin-top:18px;border-radius:8px"></video>
- <p class="down" hidden id="missing">Видео недоступно. Создайте MP4 командой ниже или откройте analysis.mp4 в плеере.</p>
+ <p class="down" hidden id="missing"></p>
  <div class="actions"><small>Если видео со схемой ещё нет, создайте его из папки проекта</small><code id="command"></code></div>
 </section>
 <section>
@@ -159,6 +160,21 @@ function plot(canvas,values,history=false){
  };
  canvas.onmouseleave=()=>$('readout').textContent='';
 }
+function showMovie(src){
+ const player=$('movie');
+ $('missing').hidden=true;
+ player.onerror=()=>{
+  player.hidden=true;
+  $('missing').textContent='Видео недоступно. Откройте '+src+' в плеере или создайте ролик заново.';
+  $('missing').hidden=false;
+ };
+ player.src=src;player.hidden=false;
+ player.play().catch(()=>{ /* The native controls can start playback. */ });
+}
+if(data.gameplay){
+ $('color').hidden=false;
+ $('color').onclick=()=>{choose(data.best);showMovie(data.gameplay)};
+}
 function choose(i){
  epoch=clamp(i);
  const r=rows[epoch-1],dir='epoch_'+String(epoch).padStart(4,'0')+'/';
@@ -175,12 +191,7 @@ function choose(i){
  const player=$('movie');
  player.onerror=null;player.pause();player.hidden=true;$('missing').hidden=true;
  player.removeAttribute('src');player.load();
- $('mp4').onclick=()=>{
-  $('missing').hidden=true;
-  player.onerror=()=>{player.hidden=true;$('missing').hidden=false};
-  player.src=dir+'analysis.mp4';player.hidden=false;
-  player.play().catch(()=>{ /* The native controls can start playback. */ });
- };
+ $('mp4').onclick=()=>showMovie(dir+'analysis.mp4');
  $('sample').href=dir+'samples.csv';$('npz').href=dir+'weights.npz';
  $('command').textContent='python analyze.py --epoch '+epoch+data.commandSuffix;
  plot($('distance'),distances);compare();
