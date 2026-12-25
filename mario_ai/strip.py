@@ -4,22 +4,26 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from mario_ai.models.pixel import HIDDEN
+from mario_ai.models.pixel import BUTTONS, HIDDEN, select_buttons
 from mario_ai.visualization import text
 
 WIDTH, HEIGHT = 1280, 120
 PAPER = (244, 242, 232)
 INK = (20, 20, 20)
-KEYS = ("Вправо", "Y   Бег", "B   Прыжок")
-CENTRES = (232, 640, 1048)
+KEYS = {"right": "Вправо", "y": "Y   Бег", "b": "B   Прыжок", "left": "Влево"}
+CENTRES = {"left": 220, "right": 510, "y": 800, "b": 1090}
+LEGACY_CENTRES = {"right": 232, "y": 640, "b": 1048}
 
 
 def decision_strip(net, hidden, scores, index, total):
     panel = np.full((HEIGHT, WIDTH, 3), INK, np.uint8)
     xs = np.linspace(112, WIDTH - 112, HIDDEN).round().astype(int)
     edges = net.params["buttons.weight"] * hidden
-    # A small number of strong links keep the three decisions legible.
-    for j, target in enumerate(CENTRES):
+    centres = CENTRES if net.buttons == BUTTONS else LEGACY_CENTRES
+    pressed = select_buttons(scores)
+    # A small number of strong links keep the decisions legible.
+    for j, button in enumerate(net.buttons):
+        target = centres[button]
         terms = edges[j]
         for unit in np.argsort(np.abs(terms))[-3:]:
             term = float(terms[unit])
@@ -46,18 +50,21 @@ def decision_strip(net, hidden, scores, index, total):
             )
     image = Image.fromarray(panel)
     draw = ImageDraw.Draw(image)
-    for i, x in enumerate(CENTRES):
-        active = scores[i] >= 0.5
+    for i, button in enumerate(net.buttons):
+        x = centres[button]
+        active = pressed[i]
         fg = INK if active else (199, 199, 193)
         draw.rounded_rectangle(
             (x - 130, 72, x + 130, 112),
             radius=5,
             fill=PAPER if active else (44, 44, 43),
         )
-        if i == 0:
+        arrow = button in ("left", "right")
+        if arrow:
+            tip, tail = (-111, -103) if button == "left" else (-90, -98)
             draw.line([(x - 111, 92), (x - 90, 92)], fg, 3)
-            draw.line([(x - 98, 84), (x - 90, 92), (x - 98, 100)], fg, 3)
-        text(draw, x - (78 if i == 0 else 110), 91, KEYS[i], 22, fg, "bold")
+            draw.line([(x + tail, 84), (x + tip, 92), (x + tail, 100)], fg, 3)
+        text(draw, x - (78 if arrow else 110), 91, KEYS[button], 22, fg, "bold")
         text(draw, x + 109, 91, f"{float(scores[i]) * 100:.1f}%", 22, fg, "mono", "rm")
     if total > 1:
         text(draw, 12, 92, f"{index + 1}/{total}", 19, (186, 186, 178), "mono")

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 
-from mario_ai.models.pixel import BUTTONS, SIZE, STACK, PixelCNN
+from mario_ai.models.pixel import SIZE, STACK, PixelCNN, select_buttons
 from mario_ai.perception.tracking import DistanceTracker, Pickups
 from mario_ai.training.evolution import (
     BERRY_REWARD,
@@ -27,6 +27,23 @@ def directory(root: Path, epoch: int):
     return root / f"epoch_{epoch:04d}"
 
 
+def _run_fitness(run):
+    return round(
+        fitness(
+            run["distance_px"],
+            run["frames"] / FPS,
+            run["reason"],
+            run.get("pickup_reward", 0),
+        ),
+        6,
+    )
+
+
+def _series_fitness(runs):
+    scores = [r["fitness"] for r in runs]
+    return round(0.75 * sum(scores) / len(scores) + 0.25 * min(scores), 6)
+
+
 def read_history(root: Path):
     rows = []
     for path in sorted(
@@ -38,6 +55,13 @@ def read_history(root: Path):
             or directory(root, row["epoch"]) != path.parent
         ):
             raise ValueError("Нарушена нумерация эпох. Проверьте папку эксперимента.")
+        # Use the current finish bonus for selection and reporting, without
+        # rewriting the original summaries or changing recorded pickup rewards.
+        for run in row.get("runs", [row]):
+            if run["reason"] == "goal":
+                run["fitness"] = _run_fitness(run)
+        if "runs" in row:
+            row["fitness"] = _series_fitness(row["runs"])
         rows.append(row)
     return rows
 
@@ -95,8 +119,8 @@ def episode(
                     "coins",
                     "mode",
                     "room",
-                    *[f"{b}_pct" for b in BUTTONS],
-                    *BUTTONS,
+                    *[f"{b}_pct" for b in net.buttons],
+                    *net.buttons,
                     "next_x",
                     "next_y",
                     "progress_px",
@@ -112,7 +136,7 @@ def episode(
                 # Store the observation used for this exact decision, before input.
                 video.write(stack[-1])
                 _, _, scores = net.trace(stack)
-                actions = scores >= 0.5
+                actions = select_buttons(scores)
                 image, after = game.step(actions)
                 pickups.update(state, after)
                 reward = pickups.coins * coin_reward + pickups.berries * berry_reward
@@ -163,7 +187,7 @@ def episode(
             raise OSError("Запись неполная. Проверьте свободное место на диске.")
     finally:
         probe.release()
-    return {
+    run = {
         "distance_px": tracker.distance,
         "progress_px": tracker.progress,
         "path_px": tracker.path,
@@ -174,9 +198,10 @@ def episode(
         "coins_gained": pickups.coins,
         "berries_eaten": pickups.berries,
         "pickup_reward": reward,
-        "fitness": round(fitness(tracker.distance, step / FPS, reason, reward), 6),
         "skipped_jumps": tracker.skipped_jumps,
     }
+    run["fitness"] = _run_fitness(run)
+    return run
 
 
 def level_folder(folder, index):
@@ -204,7 +229,6 @@ def evaluate(game, net, folder, config):
         target.mkdir(exist_ok=True)
         result = episode(game, net, target, config["limit"], config["stall"], *rewards)
         runs.append({"name": level["name"], **result})
-    scores = [r["fitness"] for r in runs]
     goals = sum(r["reason"] == "goal" for r in runs)
     totals = {
         key: sum(r[key] for r in runs)
@@ -225,7 +249,7 @@ def evaluate(game, net, folder, config):
         "reason": "goal" if goals == len(runs) else "series",
         "goals": goals,
         "died": any(r["died"] for r in runs),
-        "fitness": round(0.75 * sum(scores) / len(scores) + 0.25 * min(scores), 6),
+        "fitness": _series_fitness(runs),
         "runs": runs,
     }
 
@@ -281,7 +305,7 @@ def train(game, root, epochs, config, *, on_leader=None, initial=None):
                 raise ValueError(
                     "Для первой эпохи повторите --from-training или --weights."
                 )
-            net, parents, sigma = PixelCNN.load(initial), [], 0.0
+            net, parents, sigma = PixelCNN.load(initial).with_left(), [], 0.0
         else:
             net, parents, sigma = candidate(i, config["seed"], rows, load, warm=warm)
         with TemporaryDirectory(dir=root, ignore_cleanup_errors=True) as tmp:

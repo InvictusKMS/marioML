@@ -7,11 +7,12 @@ from mario_ai.models.pixel import LAYERS, PixelCNN
 ELITES = 4
 COIN_REWARD = 40
 BERRY_REWARD = 120
+GOAL_BONUS = 3000
 
 
 def fitness(distance, seconds, reason, pickup_reward=0):
     # Also rank by completed levels so large custom bonuses cannot erase a goal.
-    bonus = 100000 if reason == "goal" else 0
+    bonus = GOAL_BONUS if reason == "goal" else 0
     penalty = 15 if reason == "death" else 0
     return bonus + distance + pickup_reward - penalty - 0.1 * seconds
 
@@ -36,7 +37,7 @@ def candidate(epoch, seed, history, load, *, warm=False):
         parents = rng.choice(
             [r["epoch"] for r in leaders(history)], 2, replace=False
         ).tolist()
-    a, b = [load(i).params for i in parents]
+    a, b = [load(i).with_left().params for i in parents]
     sigma = float(rng.choice([0.03, 0.08, 0.18, 0.35]))
     new = {}
     for name, shape in LAYERS.items():

@@ -202,9 +202,14 @@ class Snes:
         return cv2.cvtColor(self._pixels(), cv2.COLOR_BGR5652RGB)
 
     def step(self, buttons, *, on_frame=None):
-        # Libretro SNES joypad IDs for Right, Y, B. 30 decisions per second.
+        # Libretro joypad IDs for Right, Y, B, Left. Old recordings omit Left.
+        if len(buttons) == 3:
+            buttons = (*buttons, False)
+        right, _, _, left = buttons
+        if right and left:
+            raise ValueError("Нельзя нажать одновременно влево и вправо.")
         self.keys = sum(
-            1 << bit for bit, down in zip((7, 1, 0), buttons, strict=True) if down
+            1 << bit for bit, down in zip((7, 1, 0, 6), buttons, strict=True) if down
         )
         # NTSC uses 60 nominal ticks/s. PAL uses 50 (2, 2, 1 per 3 decisions).
         self.decision += 1

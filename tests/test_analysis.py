@@ -12,10 +12,17 @@ import pytest
 
 from analyze import analyze, analyze_epoch, effects, find_video, frame_stacks
 from mario_ai.env.snes import Snes, snapshot
-from mario_ai.models.pixel import BUTTONS, SHAPES, PixelCNN, contribution_parts
+from mario_ai.models.pixel import (
+    BUTTONS,
+    LEGACY_BUTTONS,
+    SHAPES,
+    PixelCNN,
+    contribution_parts,
+    select_buttons,
+)
 from mario_ai.perception.tracking import GameState
 from mario_ai.training.evolution import candidate, fitness, leaders
-from mario_ai.training.session import directory, read_history, train
+from mario_ai.training.session import directory, episode, read_history, train
 from report import build_report
 
 PLAY = GameState(0x14, 0, 1, 0, 200, 150, 5, 0, False, 0)
@@ -50,7 +57,7 @@ def test_edge_contributions_reconstruct_both_layers():
     maps, hidden, scores = net.trace(pixels)
     assert maps.shape == (8, 7, 7)
     assert hidden.shape == (12,)
-    assert scores.shape == (3,)
+    assert scores.shape == (4,)
     incoming, outgoing = contribution_parts(net, maps, hidden)
     h = np.tanh(incoming.sum(axis=1) + net.params["hidden.bias"])
     np.testing.assert_allclose(h, hidden, atol=1e-6)
@@ -62,10 +69,72 @@ def test_edge_contributions_reconstruct_both_layers():
     np.testing.assert_allclose(100 * (scores - without), delta[:, 5], atol=2e-5)
 
 
+@pytest.mark.parametrize(
+    ("scores", "expected"),
+    [
+        ([0.6, 0.8, 0.5, 0.9], [0, 1, 1, 1]),
+        ([0.8, 0.2, 0.7, 0.7], [1, 0, 1, 0]),
+        ([0.7, 0.8, 0.2, 0.7], [0, 1, 0, 0]),
+        ([0.4, 0.2, 0.4, 0.3], [0, 0, 0, 0]),
+        ([0.1, 0.3, 0.2, 0.5], [0, 0, 0, 1]),
+        ([0.5, 0.9, 0.1], [1, 1, 0]),
+    ],
+)
+def test_direction_selection(scores, expected):
+    assert select_buttons(scores).tolist() == expected
+
+
+def legacy_model():
+    rng = np.random.default_rng(42)
+    old = PixelCNN.random(rng).params
+    for key in ("buttons.weight", "buttons.bias"):
+        old[key] = old[key][:3]
+    return PixelCNN(old)
+
+
+def test_old_weights_gain_a_mutable_left_output_only_for_training(tmp_path):
+    path = tmp_path / "original.npz"
+    legacy_model().save(path)
+    saved = path.read_bytes()
+    model = PixelCNN.load(path)
+    assert model.buttons == LEGACY_BUTTONS
+    rng = np.random.default_rng(123)
+    pixels = rng.integers(0, 256, (4, 84, 84), dtype=np.uint8)
+    previous = model.trace(pixels)[2]
+    root = tmp_path / "new"
+    train(Observations(), root, 2, dict(CONFIG, init_sha256="old"), initial=path)
+    start, child = [PixelCNN.load(directory(root, i) / "weights.npz") for i in (1, 2)]
+    scores = start.trace(pixels)[2]
+    assert start.buttons == BUTTONS
+    np.testing.assert_allclose(scores[:3], previous, atol=1e-6)
+    assert not select_buttons(scores)[3]
+    assert not start.params["buttons.weight"][3].any()
+    assert child.params["buttons.weight"][3].any()
+    assert path.read_bytes() == saved
+
+
+def test_resume_old_series_and_replay_original_decisions(tmp_path):
+    config = dict(CONFIG, init_sha256="old")
+    (tmp_path / "experiment.json").write_text(json.dumps(config))
+    first = directory(tmp_path, 1)
+    first.mkdir()
+    old = legacy_model()
+    old.save(first / "weights.npz")
+    metrics = episode(Observations(), old, first, 1, 1)
+    (first / "summary.json").write_text(json.dumps(dict(metrics, epoch=1)))
+    rows = train(Observations(), tmp_path, 2, config)
+    assert PixelCNN.load(directory(tmp_path, 2) / "weights.npz").buttons == BUTTONS
+    assert analyze_epoch(tmp_path, 1) == metrics["frames"]
+    assert "left_pct" not in (first / "predictions.csv").read_text()
+    assert "left_pct" in (directory(tmp_path, 2) / "samples.csv").read_text()
+    report = build_report(tmp_path, rows).read_text(encoding="utf-8")
+    assert "legacyEpochs=new Set([1])" in report
+
+
 def test_evolution_selects_from_four_leaders_and_mutates():
     assert fitness(30, 12, "stalled") > fitness(30, 28, "stalled")
     assert fitness(30, 12, "stalled") > fitness(30, 12, "death")
-    assert fitness(500, 30, "goal") > fitness(600, 1, "stalled")
+    assert fitness(500, 30, "goal", 160) == 3000 + 500 - 3 + 160
     history = [
         {"epoch": i + 1, "fitness": f} for i, f in enumerate([2, 7, 4, 5, 1, 3, 6])
     ]
@@ -112,7 +181,7 @@ def test_resume_and_parent_weights_are_reproducible(tmp_path):
     np.testing.assert_array_equal(
         values, np.concatenate([a.params[k].ravel() for k in SHAPES])
     )
-    assert len(values) == 7523
+    assert len(values) == 7536
 
 
 def test_full_episode_to_analysis_is_one_to_one(tmp_path):
@@ -147,10 +216,13 @@ def test_full_episode_to_analysis_is_one_to_one(tmp_path):
         maps, hidden, scores = model.trace(pixels)
         for key, p, action in zip(BUTTONS, scores, actions, strict=True):
             assert float(row[key + "_pct"]) == pytest.approx(100 * p, abs=1e-4)
-            assert int(row[key]) == int(p >= 0.5) == action
+            assert int(row[key]) == action
+        assert tuple(select_buttons(scores)) == actions
+        assert not (actions[0] and actions[3])
         assert float(row["n03"]) == pytest.approx(hidden[2])
         delta = effects(model, contribution_parts(model, maps, hidden)[1])
         assert float(row["b_n03_pp"]) == pytest.approx(delta[2, 2], abs=1e-6)
+        assert float(row["left_n03_pp"]) == pytest.approx(delta[3, 2], abs=1e-6)
     movie = cv2.VideoCapture(str(folder / "analysis.mp4"))
     assert movie.isOpened() and movie.get(cv2.CAP_PROP_FPS) == pytest.approx(30)
     assert movie.get(cv2.CAP_PROP_FRAME_COUNT) == 6
@@ -214,6 +286,11 @@ def test_state_and_controller(tmp_path):
     snes.step((False, True, False))
     assert snes.keys == 2 and snes._input(0, 1, 0, 1) == 1
     assert snes._input(1, 1, 0, 1) == 0
+    snes.step((False, True, True, True))
+    assert snes.keys == 0b01000011
+    assert snes._input(0, 1, 0, 6) == 1 and snes._input(0, 1, 0, 7) == 0
+    with pytest.raises(ValueError, match="одновременно"):
+        snes.step((True, False, False, True))
 
     snes.pal = True
     snes.decision = 0

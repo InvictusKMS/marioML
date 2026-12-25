@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from mario_ai.config import ROOT
-from mario_ai.models.pixel import SHAPES, PixelCNN
+from mario_ai.models.pixel import LEGACY_BUTTONS, SHAPES, PixelCNN
 from mario_ai.training.evolution import leaders
 from mario_ai.training.replay import current_movie
 from mario_ai.training.session import directory, read_history
@@ -44,13 +44,22 @@ def build_report(root, rows):
                 "const data=" + json.dumps(data).replace("<", "\\u003c") + ";\n"
             )
             output.write("const blocks=[\n")
+            legacy_epochs = []
             for row in rows:
                 net = PixelCNN.load(directory(root, row["epoch"]) / "weights.npz")
+                if net.buttons == LEGACY_BUTTONS:
+                    legacy_epochs.append(row["epoch"])
+                    net = net.with_left()
                 values = np.concatenate([net.params[k].ravel() for k in SHAPES]).astype(
                     "<f4"
                 )
                 output.write('"' + base64.b64encode(values).decode("ascii") + '",\n')
-            output.write("];\n" + after)
+            output.write(
+                "];\nconst legacyEpochs=new Set("
+                + json.dumps(legacy_epochs)
+                + ");\n"
+                + after
+            )
         target.replace(root / target.name)
     return root / "report.html"
 

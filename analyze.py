@@ -11,10 +11,10 @@ import numpy as np
 
 from mario_ai.config import ROOT
 from mario_ai.models.pixel import (
-    BUTTONS,
     HIDDEN,
     PixelCNN,
     contribution_parts,
+    select_buttons,
 )
 from mario_ai.training.evolution import leaders
 from mario_ai.training.session import FPS, directory, level_folder, read_history
@@ -79,7 +79,7 @@ def analyze(source: Path, out: Path, weights: Path, *, epoch=None, level=1):
         fps = video.get(cv2.CAP_PROP_FPS)
         if not 0 < fps <= 240 or (epoch is not None and abs(fps - FPS) > 0.01):
             raise ValueError("Не удалось открыть запись с нужной частотой кадров.")
-        view = Dashboard(fps, epoch)
+        view = Dashboard(fps, epoch, net.buttons)
         count = 0
         with TemporaryDirectory(dir=out) as tmp:
             movie = Path(tmp) / "analysis.mp4"
@@ -94,10 +94,10 @@ def analyze(source: Path, out: Path, weights: Path, *, epoch=None, level=1):
                     [
                         "frame",
                         "video_s",
-                        *[b + "_pct" for b in BUTTONS],
-                        *BUTTONS,
+                        *[b + "_pct" for b in net.buttons],
+                        *net.buttons,
                         *units,
-                        *[f"{b}_{n}_pp" for b in BUTTONS for n in units],
+                        *[f"{b}_{n}_pp" for b in net.buttons for n in units],
                     ]
                 )
                 for count, pixels in enumerate(frame_stacks(video), 1):
@@ -124,7 +124,7 @@ def analyze(source: Path, out: Path, weights: Path, *, epoch=None, level=1):
                             count,
                             f"{(count - 1) / fps:.6f}",
                             *[f"{float(s) * 100:.6f}" for s in scores],
-                            *(scores >= 0.5).astype(int),
+                            *select_buttons(scores).astype(int),
                             *hidden,
                             *deltas.ravel().round(6),
                         ]

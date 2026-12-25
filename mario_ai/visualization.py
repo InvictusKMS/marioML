@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from mario_ai.models.pixel import HIDDEN, MAPS
+from mario_ai.models.pixel import BUTTONS, HIDDEN, MAPS, select_buttons
 
 BG = (10, 15, 24)
 PANEL = (18, 26, 40)
@@ -16,11 +16,11 @@ MUTED = (164, 182, 205)
 MINT = (67, 235, 192)
 CORAL = (255, 135, 98)
 ICE = (123, 187, 255)
-LABELS = ("Вправо", "Бег", "Прыжок")
-KEYS = ("", "Y", "B")
+LABELS = {"left": "Влево", "right": "Вправо", "y": "Бег", "b": "Прыжок"}
 MAP_Y = np.arange(MAPS) * 96 + 202
 UNIT_Y = np.arange(HIDDEN) * 64 + 186
-OUT_Y = (282, 538, 794)
+OUT_Y = {"left": 215, "right": 425, "y": 635, "b": 845}
+LEGACY_OUT_Y = {"right": 282, "y": 538, "b": 794}
 MAP_X, MID_X, END_X = 798, 1090, 1410
 
 
@@ -84,11 +84,14 @@ def links(rgb, paths, values, limit):
 class Dashboard:
     """Draw the live traces over the actual observation. All colors are RGB."""
 
-    def __init__(self, fps, epoch):
+    def __init__(self, fps, epoch, buttons=BUTTONS):
         self.fps = fps
         self.epoch = epoch
+        self.buttons = buttons
+        layout = OUT_Y if buttons == BUTTONS else LEGACY_OUT_Y
+        self.out_y = [layout[b] for b in buttons]
         self.left = [[curve(MAP_X + 28, y, MID_X, z) for y in MAP_Y] for z in UNIT_Y]
-        self.right = [[curve(MID_X, y, END_X, z) for y in UNIT_Y] for z in OUT_Y]
+        self.right = [[curve(MID_X, y, END_X, z) for y in UNIT_Y] for z in self.out_y]
         # Gradually dim the image under the graph and at the top and bottom.
         x = np.interp(
             np.arange(1440), [0, 510, 750, 1350, 1439], [0.97, 0.95, 0.53, 0.36, 0.1]
@@ -128,12 +131,13 @@ class Dashboard:
             cv2.circle(rgb, center, 21, PANEL, -1, cv2.LINE_AA)
             cv2.circle(rgb, center, 21, ICE, 2, cv2.LINE_AA)
             cv2.circle(rgb, center, round(16 * abs(v)), ICE, -1, cv2.LINE_AA)
-        for score, y in zip(scores, OUT_Y):
-            color = MINT if score >= 0.5 else MUTED
+        pressed = select_buttons(scores)
+        for active, y in zip(pressed, self.out_y, strict=True):
+            color = MINT if active else MUTED
             cv2.line(rgb, (END_X, y), (1480, y), color, 2)
             cv2.circle(rgb, (END_X, y), 14, BG, -1, cv2.LINE_AA)
             cv2.circle(rgb, (END_X, y), 14, color, 3, cv2.LINE_AA)
-            if score >= 0.5:
+            if active:
                 cv2.circle(rgb, (END_X, y), 7, MINT, -1, cv2.LINE_AA)
         cv2.addWeighted(rgb, 0.82, background, 0.18, 0, dst=rgb)
         canvas = Image.fromarray(rgb)
@@ -155,8 +159,11 @@ class Dashboard:
             label = f"{j + 1:02d}"
             d.rounded_rectangle((MID_X - 72, y - 15, MID_X - 31, y + 15), 6, fill=PANEL)
             text(d, MID_X - 51, y, label, 19, TEXT, "mono", "mm")
-        for i, y in enumerate(OUT_Y):
-            self.button(d, i, y, float(scores[i]), deltas[i])
+        for i, y in enumerate(self.out_y):
+            self.button(d, self.buttons[i], y, float(scores[i]), pressed[i], deltas[i])
+            if y != max(self.out_y):
+                offset = 114 if self.buttons == BUTTONS else 134
+                d.line((1480, y + offset, 1870, y + offset), LINE, 2)
         for i, pixel in enumerate(pixels):
             x = 45 + 94 * i
             canvas.paste(Image.fromarray(pixel), (x, 948))
@@ -174,9 +181,8 @@ class Dashboard:
         return np.asarray(canvas)
 
     @staticmethod
-    def button(d, i, y, score, delta):
+    def button(d, button, y, score, active, delta):
         x = 1480
-        active = score >= 0.5
         color = MINT if active else MUTED
         d.rounded_rectangle(
             (x, y - 70, x + 70, y),
@@ -186,12 +192,13 @@ class Dashboard:
             width=2,
         )
         ink = BG if active else MUTED
-        if i == 0:
+        if button in ("right", "left"):
+            tip, tail = (17, 30) if button == "left" else (53, 40)
             d.line((x + 17, y - 35, x + 52, y - 35), ink, 5)
-            d.line([(x + 40, y - 48), (x + 53, y - 35), (x + 40, y - 22)], ink, 5)
+            d.line([(x + tail, y - 48), (x + tip, y - 35), (x + tail, y - 22)], ink, 5)
         else:
-            text(d, x + 35, y - 35, KEYS[i], 36, ink, "bold", "mm")
-        text(d, x + 88, y - 40, LABELS[i], 27, TEXT, "bold")
+            text(d, x + 35, y - 35, button.upper(), 36, ink, "bold", "mm")
+        text(d, x + 88, y - 40, LABELS[button], 27, TEXT, "bold")
         text(d, 1874, y - 40, f"{score * 100:.1f}%", 33, color, "mono", "rm")
         d.rounded_rectangle((x, y + 27, x + 390, y + 39), 6, LINE)
         if score > 0.01:
@@ -211,5 +218,3 @@ class Dashboard:
                     col,
                     "mono",
                 )
-        if i != 2:
-            d.line((x, y + 134, x + 390, y + 134), LINE, 2)

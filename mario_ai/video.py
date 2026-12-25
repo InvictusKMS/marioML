@@ -8,7 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from mario_ai.models.pixel import BUTTONS, SIZE, STACK
+from mario_ai.models.pixel import BUTTONS, LEGACY_BUTTONS, SIZE, STACK, select_buttons
 
 
 @contextmanager
@@ -88,16 +88,25 @@ def frame_stacks(video):
         yield np.stack(history)
 
 
+def recorded_buttons(sample):
+    return BUTTONS if "left" in sample or "left_pct" in sample else LEGACY_BUTTONS
+
+
 def verify(samples, frame, scores):
     if frame > len(samples):
         raise ValueError("В записи больше кадров, чем решений сети.")
     sample = samples[frame - 1]
-    recorded = np.array([float(sample[b + "_pct"]) / 100 for b in BUTTONS])
-    pressed = [int(sample[b]) for b in BUTTONS]
+    buttons = recorded_buttons(sample)
+    if len(buttons) != len(scores) or any(
+        b not in sample or b + "_pct" not in sample for b in buttons
+    ):
+        raise ValueError(f"Кадр {frame} — набор кнопок не совпал с моделью.")
+    recorded = np.array([float(sample[b + "_pct"]) / 100 for b in buttons])
+    pressed = [int(sample[b]) for b in buttons]
     if (
         int(sample["frame"]) != frame
         or not np.allclose(recorded, scores, rtol=0, atol=1e-5)
-        or not np.array_equal(scores >= 0.5, pressed)
+        or not np.array_equal(select_buttons(scores), pressed)
     ):
         raise ValueError(
             f"Кадр {frame} не совпал с решением сети. Проверьте файл весов и видео."

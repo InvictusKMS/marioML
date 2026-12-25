@@ -128,6 +128,28 @@ def test_rewards_and_finish_priority(tmp_path):
     )
 
 
+def test_existing_goals_rescored_before_selection_on_resume(tmp_path):
+    old = {"distance_px": 500, "frames": 300, "reason": "goal", "fitness": 100499}
+    other = {"distance_px": 200, "frames": 300, "reason": "timeout", "fitness": 199}
+    second = dict(old, pickup_reward=160, fitness=100659)
+    series = {
+        "reason": "series",
+        "goals": 1,
+        "runs": [second, other],
+        "fitness": 37871.5,
+    }
+    for epoch, row in enumerate([old, series], 1):
+        path = directory(tmp_path, epoch)
+        path.mkdir()
+        (path / "summary.json").write_text(json.dumps(dict(row, epoch=epoch)))
+    single, multi = read_history(tmp_path)
+    assert single["fitness"] == 3499
+    assert multi["runs"][0]["fitness"] == 3659
+    assert multi["fitness"] == 0.75 * (3659 + 199) / 2 + 0.25 * 199
+    assert leaders([single, multi])[0] == single
+    assert json.loads((path / "summary.json").read_text())["runs"][0] == second
+
+
 def test_warm_start_all_maps_resume_and_export(tmp_path):
     seed = tmp_path / "initial.npz"
     net = PixelCNN.random(np.random.default_rng(11))

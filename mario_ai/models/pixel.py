@@ -4,7 +4,9 @@ from pathlib import Path
 
 import numpy as np
 
-BUTTONS = ("right", "y", "b")
+LEGACY_BUTTONS = ("right", "y", "b")
+BUTTONS = (*LEGACY_BUTTONS, "left")
+RIGHT, LEFT = BUTTONS.index("right"), BUTTONS.index("left")
 SIZE, STACK = 84, 4
 MAPS, GRID, HIDDEN = 8, 7, 12
 LAYERS = {
@@ -18,6 +20,15 @@ SHAPES = {
     for name, shape in LAYERS.items()
     for param, dims in (("weight", shape), ("bias", shape[:1]))
 }
+
+
+def select_buttons(scores):
+    """Keep raw scores intact. Opposing directions compete, ties go neutral."""
+    pressed = np.asarray(scores) >= 0.5
+    if len(pressed) == len(BUTTONS) and pressed[RIGHT] and pressed[LEFT]:
+        pressed[RIGHT] = scores[RIGHT] > scores[LEFT]
+        pressed[LEFT] = scores[LEFT] > scores[RIGHT]
+    return pressed
 
 
 def _conv(x, w, b, stride):
@@ -37,12 +48,29 @@ class PixelCNN:
     def __init__(self, params):
         if params.keys() != SHAPES.keys():
             raise ValueError("Нужен файл весов PixelCNN для Super Mario World.")
+        self.buttons = (
+            LEGACY_BUTTONS
+            if np.shape(params["buttons.bias"]) == (len(LEGACY_BUTTONS),)
+            else BUTTONS
+        )
         self.params = {}
         for key, shape in SHAPES.items():
+            if key.startswith("buttons."):
+                shape = (len(self.buttons), *shape[1:])
             values = np.asarray(params[key], dtype=np.float32)
             if values.shape != shape or not np.isfinite(values).all():
                 raise ValueError(f"Некорректные веса {key}")
             self.params[key] = values
+
+    def with_left(self):
+        """Expand old parents only for evolution. Old replays keep three outputs."""
+        if self.buttons == BUTTONS:
+            return self
+        params = self.params.copy()
+        params["buttons.weight"] = np.pad(params["buttons.weight"], ((0, 1), (0, 0)))
+        # Just below the press threshold until mutations change the new neuron.
+        params["buttons.bias"] = np.append(params["buttons.bias"], np.float32(-0.05))
+        return PixelCNN(params)
 
     @classmethod
     def random(cls, rng):

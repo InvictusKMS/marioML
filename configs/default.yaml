@@ -12,6 +12,10 @@ env:
     - ["right", "b"]
     - ["right", "a", "b"]
     - ["a"]
+    - ["left"]
+    - ["left", "a"]
+    - ["left", "b"]
+    - ["left", "a", "b"]
   reward:
     distance_scale: 1.0
     death_penalty: -15.0

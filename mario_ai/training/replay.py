@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 
-from mario_ai.models.pixel import BUTTONS, PixelCNN
+from mario_ai.models.pixel import PixelCNN
 from mario_ai.strip import HEIGHT, WIDTH, decision_strip
 from mario_ai.training.session import directory, level_folder
 from mario_ai.training.storage import retry_locked
-from mario_ai.video import encoder, frame_stacks, verify
+from mario_ai.video import encoder, frame_stacks, recorded_buttons, verify
 
 
 def _decisions(samples, row):
@@ -64,7 +64,7 @@ def _emit_run(game, folder, run, pipe, net, width, height, index, total):
                 )
             ):
                 raise ValueError(error)
-            keys = [sample.get(b) for b in BUTTONS]
+            keys = [sample.get(b) for b in recorded_buttons(sample)]
             if any(key not in ("0", "1") for key in keys):
                 raise ValueError(f"Некорректные кнопки на шаге {i}.")
             if net is not None:

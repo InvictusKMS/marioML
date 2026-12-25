@@ -87,6 +87,7 @@ aside p{margin:8px 0}
   <select id="order" aria-label="Сортировка"><option value="delta">По величине изменения</option><option value="index">По индексу</option></select>
  </nav>
  <p class="muted" id="diff"></p>
+ <p class="muted" id="legacy" hidden>У старых сетей было три кнопки. Для сравнения у них показаны стартовые значения «Влево» при переносе весов. В этих забегах сеть не нажимала «Влево».</p>
  <div class="inspection">
   <div class="scroll">
    <table><thead><tr><th>Параметр</th><th id="colA"></th><th id="colB"></th><th>Разница</th></tr></thead><tbody id="weights"></tbody></table>
@@ -109,7 +110,7 @@ const $=id=>document.getElementById(id), rows=data.rows, n=rows.length;
 const fmt=(v,d=2)=>v.toLocaleString('ru-RU',{maximumFractionDigits:d});
 const reasons={death:'Смерть',goal:'Финиш',level_exit:'Выход',timeout:'Лимит времени',stalled:'Остановка'};
 const labels={conv1:'Первая свёртка',conv2:'Вторая свёртка',hidden:'Скрытый слой',buttons:'Кнопки'};
-const buttons=['Вправо','Бег (Y)','Прыжок (B)'];
+const buttons=['Вправо','Бег (Y)','Прыжок (B)','Влево'];
 const params=[], cache=[];
 for(const [key,shape] of Object.entries(data.shapes)){
  const [layer,kind]=key.split('.');
@@ -223,6 +224,7 @@ function choose(i){
 }
 function compare(){
  base=clamp(base);$('base').value=base;$('target').textContent='до №'+epoch;
+ $('legacy').hidden=!(legacyEpochs.has(base)||legacyEpochs.has(epoch));
  $('colA').textContent='№'+base;$('colB').textContent='№'+epoch;
  const a=weights(base),b=weights(epoch);
  view=params.filter(p=>!$('layer').value||p.key===$('layer').value);
