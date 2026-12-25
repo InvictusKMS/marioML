@@ -204,6 +204,7 @@ def main():
         action="store_true",
         help="Отложить рендер MP4. Кадры и веса всё равно сохраняются.",
     )
+    p.add_argument("--dashboard-stop", type=Path, help=argparse.SUPPRESS)
     args = p.parse_args()
     if args.out is None:
         args.out = ROOT / "logs" / ("multi" if args.levels else "training")
@@ -253,13 +254,14 @@ def main():
                     args.epochs,
                     config,
                     initial=initial,
+                    stop_file=args.dashboard_stop,
                     on_leader=None if args.no_render else record_leader,
                 )
         except KeyboardInterrupt:
             print("Остановлено. Все завершённые попытки сохранены.")
             rows = read_history(args.out)
             args.no_render = True
-        if not rows:
+        if not rows or args.dashboard_stop:
             return
         from report import build_report
 

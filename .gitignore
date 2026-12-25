@@ -27,3 +27,5 @@ snes9x_libretro.*
 /game/test/*
 !/game/levels/README.md
 !/game/test/README.md
+
+web/node_modules/

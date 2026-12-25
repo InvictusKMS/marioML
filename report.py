@@ -1,15 +1,16 @@
-"""Build a portable, offline comparison of every saved network."""
+"""Local training studio and optional self-contained React snapshots."""
 
 import argparse
-import base64
 import json
+import webbrowser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import numpy as np
-
 from mario_ai.config import ROOT
-from mario_ai.models.pixel import LEGACY_BUTTONS, SHAPES, PixelCNN
+from mario_ai.inspection import weight_block
+from mario_ai.models.pixel import SHAPES
+from mario_ai.server import TEMPLATE, make_server
+from mario_ai.studio import Studio
 from mario_ai.training.evolution import leaders
 from mario_ai.training.replay import current_movie
 from mario_ai.training.session import directory, read_history
@@ -22,20 +23,16 @@ def build_report(root, rows):
     gameplay = current_movie(root, winner)
     config = root / "experiment.json"
     data = {
-        "transferred": config.is_file()
-        and "init_sha256" in json.loads(config.read_text(encoding="utf-8")),
+        "name": root.name,
+        "config": json.loads(config.read_text(encoding="utf-8"))
+        if config.is_file()
+        else {},
         "rows": rows,
         "best": winner["epoch"],
         "gameplay": gameplay.name if gameplay else None,
         "shapes": SHAPES,
-        "commandSuffix": ""
-        if root.resolve() == (ROOT / "logs" / "training").resolve()
-        else f' --training "{root.resolve()}"',
     }
-    template = (ROOT / "mario_ai" / "report.html").read_text(encoding="utf-8")
-    before, after = template.split("/*EXPERIMENT*/")
-    # Embed one float32 block per epoch. File URLs cannot fetch adjacent files
-    # in all browsers. Stream the report to keep peak memory independent of runs.
+    before, after = TEMPLATE.read_text(encoding="utf-8").split("/*EXPERIMENT*/")
     with TemporaryDirectory(dir=root) as tmp:
         target = Path(tmp) / "report.html"
         with target.open("w", encoding="utf-8") as output:
@@ -46,18 +43,16 @@ def build_report(root, rows):
             output.write("const blocks=[\n")
             legacy_epochs = []
             for row in rows:
-                net = PixelCNN.load(directory(root, row["epoch"]) / "weights.npz")
-                if net.buttons == LEGACY_BUTTONS:
-                    legacy_epochs.append(row["epoch"])
-                    net = net.with_left()
-                values = np.concatenate([net.params[k].ravel() for k in SHAPES]).astype(
-                    "<f4"
+                block, legacy = weight_block(
+                    directory(root, row["epoch"]) / "weights.npz"
                 )
-                output.write('"' + base64.b64encode(values).decode("ascii") + '",\n')
+                if legacy:
+                    legacy_epochs.append(row["epoch"])
+                output.write('"' + block + '",\n')
             output.write(
                 "];\nconst legacyEpochs=new Set("
                 + json.dumps(legacy_epochs)
-                + ");\n"
+                + ");\nwindow.snapshot={...data,blocks,legacyEpochs};\n"
                 + after
             )
         target.replace(root / target.name)
@@ -65,14 +60,40 @@ def build_report(root, rows):
 
 
 def main():
-    p = argparse.ArgumentParser(
-        description="Сравнить все завершённые забеги и веса моделей"
+    p = argparse.ArgumentParser(description="Локальная панель обучения marioML")
+    p.add_argument("--training", type=Path, help="Выбрать папку серии")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--core", type=Path, help="Путь к своему ядру Snes9x")
+    p.add_argument(
+        "--export", action="store_true", help="Сохранить автономный снимок report.html"
     )
-    p.add_argument("--training", type=Path, default=ROOT / "logs" / "training")
     args = p.parse_args()
     try:
-        print(build_report(args.training, read_history(args.training)))
-    except (OSError, ValueError) as exc:
+        if args.export:
+            root = args.training or ROOT / "logs" / "training"
+            print(build_report(root, read_history(root)))
+            return
+        if args.training and not (args.training / "experiment.json").is_file():
+            raise ValueError("Укажите папку серии с experiment.json.")
+        studio = Studio(
+            training=args.training, core=args.core.resolve() if args.core else None
+        )
+        with make_server(studio, args.port) as server:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            print(
+                f"marioML   {url}   Для остановки сервера нажмите Ctrl+C.", flush=True
+            )
+            if not args.no_browser:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                studio.stop()
+                if studio.worker and studio.worker.is_alive():
+                    print("Завершаю текущую операцию…")
+                    studio.worker.join()
+    except (OSError, ValueError, OverflowError) as exc:
         p.exit(1, f"Ошибка — {exc}\n")
 
 

@@ -44,11 +44,20 @@ def _series_fitness(runs):
     return round(0.75 * sum(scores) / len(scores) + 0.25 * min(scores), 6)
 
 
-def read_history(root: Path):
-    rows = []
-    for path in sorted(
-        root.glob("epoch_*/summary.json"), key=lambda p: int(p.parent.name[6:])
-    ):
+def read_history(root: Path, *, previous=()):
+    # Published epochs are immutable. The local dashboard can reuse a verified prefix.
+    rows = list(previous)
+    if previous:
+        paths = []
+        while (
+            file := directory(root, len(rows) + len(paths) + 1) / "summary.json"
+        ).is_file():
+            paths.append(file)
+    else:
+        paths = sorted(
+            root.glob("epoch_*/summary.json"), key=lambda p: int(p.parent.name[6:])
+        )
+    for path in paths:
         row = json.loads(path.read_text(encoding="utf-8"))
         if (
             row["epoch"] != len(rows) + 1
@@ -272,7 +281,7 @@ def publish_weights(root, winner):
         print(f"Не удалось обновить best.npz — {exc}. Веса есть в папке эпохи.")
 
 
-def train(game, root, epochs, config, *, on_leader=None, initial=None):
+def train(game, root, epochs, config, *, on_leader=None, initial=None, stop_file=None):
     root.mkdir(parents=True, exist_ok=True)
     metadata = root / "experiment.json"
     if metadata.exists() and any(root.glob("epoch_*")):
@@ -297,6 +306,9 @@ def train(game, root, epochs, config, *, on_leader=None, initial=None):
         if on_leader:
             on_leader(leaders(rows)[0])
     for i in range(len(rows) + 1, epochs + 1):
+        if stop_file and stop_file.exists():
+            print("Остановка между эпохами.", flush=True)
+            break
         dest = directory(root, i)
         prepare_destination(dest)
         warm = bool(config.get("init_sha256"))

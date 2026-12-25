@@ -15,7 +15,7 @@ from mario_ai.training.storage import retry_locked
 from mario_ai.video import encoder, frame_stacks, recorded_buttons, verify
 
 
-def _decisions(samples, row):
+def read_decisions(samples, row):
     """Never publish a different trajectory under the original winner's name."""
     with samples.open(encoding="utf-8", newline="") as source:
         reader = csv.DictReader(source)
@@ -31,7 +31,7 @@ def _decisions(samples, row):
 
 
 def _emit_run(game, folder, run, pipe, net, width, height, index, total):
-    decisions = _decisions(folder / "samples.csv", run)
+    decisions = read_decisions(folder / "samples.csv", run)
     _, state = game.reset()
     count = 0
     video = None
