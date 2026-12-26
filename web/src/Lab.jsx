@@ -58,11 +58,13 @@ function Job({ env, act }) {
             ? "Ошибка"
             : j.stopping
               ? "Остановка"
-              : j.running
-                ? j.paused
-                  ? "Пауза после забега"
-                  : "В работе"
-                : "Завершено"}
+              : j.stopped
+                ? "Остановлено"
+                : j.running
+                  ? j.paused
+                    ? "На паузе"
+                    : "В работе"
+                  : "Завершено"}
         </h2>
         {j.running && !j.stopping && (
           <div className="tools">
@@ -76,7 +78,8 @@ function Job({ env, act }) {
       {exp && (
         <p>
           Эпохи {exp.epochs} / {j.target} · завершено забегов {exp.runs}{" "}
-          {j.level &&
+          {j.running &&
+            j.level &&
             " · " +
               j.level +
               " · кадр " +
@@ -197,7 +200,7 @@ function Overview({ env, go, exp, rows, gens, open }) {
             </p>
             <div className="tools">
               <button onClick={() => go("Мои модели")}>Мои модели</button>
-              <a href="?legacy">Открыть старые серии ↗</a>
+              <a href="?legacy">Открыть старые серии</a>
             </div>
           </section>
         </div>
@@ -318,6 +321,20 @@ function SettingsView(props) {
   return (
     <div className="stack">
       <Storage {...props} />
+      <button
+        onClick={() => {
+          localStorage.setItem(
+            "lab-storage",
+            JSON.stringify({
+              record: props.cfg.record,
+              checkpoint: props.cfg.checkpoint,
+            }),
+          );
+          props.go("Обучение");
+        }}
+      >
+        Сохранить настройки в браузере
+      </button>
       <section>
         <h2>Файлы игры и сохранения</h2>
         <p>
@@ -361,7 +378,14 @@ export function Lab({ Logo }) {
   async function refresh() {
     const catalog = await api("lab/catalog");
     if (!current.current) {
-      setCfg(defaults(catalog));
+      let cfg = defaults(catalog);
+      try {
+        Object.assign(
+          cfg,
+          JSON.parse(localStorage.getItem("lab-storage") || "{}"),
+        );
+      } catch {}
+      setCfg(cfg);
       setA(catalog.presets["PixelCNN v2"]);
       setModel(catalog.models.find((m) => !m.archived)?.id || "");
       focus(catalog.experiments[0]?.id || "");
@@ -395,12 +419,18 @@ export function Lab({ Logo }) {
     let valid = true;
     async function read() {
       let list = rows,
+        summaries = gens,
         d;
       do {
-        d = await api("lab/history", { id, after: list.at(-1)?.cursor || 0 });
+        d = await api("lab/history", {
+          id,
+          after: list.at(-1)?.cursor || 0,
+          generation: summaries.length,
+        });
         list = list.concat(d.rows);
+        summaries = summaries.concat(d.generations);
+        if (valid) setHistory({ id, rows: list, generations: summaries });
       } while (valid && d.rows.length === 1000);
-      if (valid) setHistory({ id, rows: list, generations: d.generations });
     }
     read().catch((e) => fail(e.message));
     return () => {
@@ -409,7 +439,9 @@ export function Lab({ Logo }) {
   }, [id, exp?.runs, exp?.epochs, exp?.state.generation]);
   useEffect(() => {
     if (requested && rows.length) {
-      setRun(rows.find((r) => r.epoch === requested)?.id || "");
+      setRun(
+        rows.find((r) => r.epoch === requested || r.id === requested)?.id || "",
+      );
       request(null);
     }
   }, [rows, requested]);
@@ -513,7 +545,7 @@ export function Lab({ Logo }) {
             </button>
           ))}
         </div>
-        <a href="?legacy">Legacy Evolution ↗</a>
+        <a href="?legacy">Legacy Evolution</a>
       </div>
       <main>
         <div className="between topLab">

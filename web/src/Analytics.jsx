@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { api, fmt, download, outcomes } from "./api";
 import { Field, layerName, buttons } from "./Builder";
 import { options, rewards, Checks } from "./Training";
@@ -338,7 +338,15 @@ export function Analytics({ rows, gens, open, exp }) {
         Math.min(9, Math.floor(((r.fitness - lo) / (range - lo || 1)) * 10))
       ]++,
   );
-  const epochs = new Map(train.map((r) => [r.epoch, r]));
+  const seriesByEpoch = (rr) => {
+    const grouped = new Map();
+    for (const row of rr) {
+      const list = grouped.get(row.epoch) || [];
+      list.push(row);
+      grouped.set(row.epoch, list);
+    }
+    return [...tested].map((e) => mean(grouped.get(e) || [], distance));
+  };
   let best = -Infinity,
     stale = 0;
   const scores = new Map();
@@ -458,12 +466,7 @@ export function Analytics({ rows, gens, open, exp }) {
               [validation, "Валидация"],
             ].map(([rr, name]) => ({
               name,
-              values: [...tested].map((e) =>
-                mean(
-                  rr.filter((r) => r.epoch === e),
-                  distance,
-                ),
-              ),
+              values: seriesByEpoch(rr),
             }))}
           />
           {tested.size > 1 &&
@@ -544,6 +547,7 @@ export function Analytics({ rows, gens, open, exp }) {
   );
 }
 export function WeightHistory({ exp, env }) {
+  const cache = useRef({});
   const [shapes, set] = useState({}),
     [name, choose] = useState("buttons.weight"),
     [index, change] = useState(0),
@@ -558,11 +562,20 @@ export function WeightHistory({ exp, env }) {
     if (exp.test) return;
     let valid = true;
     fail("");
-    show([]);
+    const key = JSON.stringify([exp.id, name, index]);
+    if (key !== cache.current.key) {
+      cache.current = { key, values: [] };
+      show([]);
+    }
     async function load() {
-      let acc = [];
-      for (let start = 1; valid && start <= exp.epochs; start += 100) {
+      let acc = cache.current.values;
+      for (
+        let start = acc.length + 1;
+        valid && start <= exp.epochs;
+        start += 100
+      ) {
         let v = await api("lab/weight", { id: exp.id, index, name, start });
+        if (!valid) return;
         acc.push(...v);
         if (valid) show([...acc]);
       }

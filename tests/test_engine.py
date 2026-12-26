@@ -162,7 +162,7 @@ def test_service(tmp_path, monkeypatch):
         "model",
         dict(
             name="Копия",
-            file=base64.b64encode(lab.get("download", m).read_bytes()).decode(),
+            file=base64.b64encode(lab.get("download", m)).decode(),
         ),
     )
     assert m["a"] == other["a"]
@@ -200,3 +200,70 @@ def test_comparison(tmp_path):
     Engine(store, test, Fake(), LEVELS).run(3)
     results = compare(store, ids, test["id"])
     assert all(r["unseen"]["n"] == 1 and r["fitness"] is not None for r in results)
+
+
+def test_rehearsal_and_no_recordings(tmp_path):
+    store, exp = setup(tmp_path)
+    exp["cfg"] = dict(
+        CFG,
+        stages=[
+            dict(STAGE, generations=1),
+            dict(STAGE, levels=LEVELS[:1], generations=1),
+        ],
+        repeat=1,
+        record="off",
+    )
+    Engine(store, exp, Fake(), LEVELS).run(100)
+    rows = store.rows(exp["id"])
+    assert len(rows) == 12 and exp["epochs"] == 4
+    assert all(r["recorded"] == (r["split"] == "validation") for r in rows)
+    assert sum(r["split"] == "repeat" for r in rows) == 4
+    assert store.candidate(exp["id"], 3)["parents"] == [
+        store.history(exp["id"])["generations"][0]["winner"]
+    ]
+
+
+def test_pause_and_stop(tmp_path):
+    from threading import Event
+    from mario_ai.studio import Studio
+
+    studio = Studio(tmp_path)
+    started, ready, done = Event(), Event(), Event()
+
+    def worker():
+        started.set()
+        ready.wait(3)
+        studio.lab.control()
+        done.set()
+
+    for route in ("continue", "stop"):
+        started.clear()
+        ready.clear()
+        done.clear()
+        studio.lab.launch({}, worker)
+        assert started.wait(2)
+        studio.lab.post("pause", {})
+        ready.set()
+        assert not done.wait(0.15)
+        studio.lab.post(route, {})
+        studio.worker.join(3)
+        assert done.is_set() == (route == "continue") and not studio.worker.is_alive()
+
+
+def test_resume_during_validation(tmp_path):
+    store, exp = setup(tmp_path)
+
+    def interrupt():
+        if exp["epochs"] == 2:
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        Engine(store, exp, Fake(), LEVELS, interrupt).run(2)
+    assert exp["runs"] == 4
+    exp = store.get("experiment", exp["id"])
+    Engine(store, exp, Fake(), LEVELS).run(1)
+    assert (
+        exp["runs"] == 7
+        and exp["epochs"] == 3
+        and len(store.history(exp["id"])["generations"]) == 1
+    )

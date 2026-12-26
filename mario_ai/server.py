@@ -123,6 +123,15 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/lab/")
             else studio.get(url.path, query)
         )
+        if isinstance(result, bytes):
+            self.headers_for(200, "application/octet-stream", len(result))
+            self.send_header(
+                "Content-Disposition", 'attachment; filename="marioML.npz"'
+            )
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(result)
+            return
         if isinstance(result, Path):
             return self.stream(result)
         self.send_json(result)

@@ -85,3 +85,33 @@ def test_library(tmp_path):
     copy = store.model("Копия", "", weights=model["weights"])
     assert copy["id"] != model["id"] and copy["a"] == model["a"]
     assert Store(tmp_path).get("model", model["id"]) == model
+
+
+def test_reserve_cannot_be_farmed():
+    s = replace(START, power=1, reserve=1)
+    events = Events(s)
+    for _ in range(20):
+        events.tick(replace(s, reserve=0))
+        events.tick(s)
+    assert events.result("timeout", 0, REWARDS)["fitness"] == 0
+
+
+def test_gamepad_pulses_and_directions():
+    import pytest
+    from mario_ai.env.snes import Snes
+    from mario_ai.lab.network import Network, PRESETS
+    import numpy as np
+
+    game = object.__new__(Snes)
+    game._advance = lambda *_: game.keys
+    n = Network.random(PRESETS["PixelCNN v2"], np.random.default_rng(0))
+    assert [game.play_keys(n.actions([0, 1, 0, 0], i), None) for i in (9, 10, 11)] == [
+        2,
+        0,
+        2,
+    ]
+    assert game.play_keys(["right", "up", "x", "a", "l", "r", "b"], None) == sum(
+        1 << i for i in [7, 4, 9, 8, 10, 11, 0]
+    )
+    with pytest.raises(ValueError):
+        game.play_keys(["up", "down"], None)

@@ -1,6 +1,9 @@
 """Одна транзакция на забег, границу эпохи и переход поколения."""
 
+from tempfile import TemporaryDirectory
+from pathlib import Path
 import numpy as np
+from mario_ai.training.storage import retry_locked
 
 from .episode import episode
 from .network import Network, integer
@@ -119,9 +122,22 @@ class Engine:
                 buttons=buttons,
             )
 
-        result = episode(
-            self.game, self.load(epoch), stage, self.cfg["stall"], path, report
-        )
+        with TemporaryDirectory(dir=self.store.root, ignore_cleanup_errors=True) as tmp:
+            staged = Path(tmp) / "run.mkv" if path else None
+            result = episode(
+                self.game,
+                self.load(epoch),
+                stage,
+                self.cfg["stall"],
+                staged,
+                report,
+                self.control,
+            )
+            if path:
+                for suffix in (".mkv", ".bin"):
+                    retry_locked(
+                        staged.with_suffix(suffix).replace, path.with_suffix(suffix)
+                    )
         row = dict(candidate, **result, id=key, exp=self.key, start=level, split=split)
         exp["runs"] += 1
         with self.store.db() as db:
@@ -183,6 +199,7 @@ class Engine:
                         weights=winner["weights"],
                         created=now(),
                         archived=False,
+                        imported=False,
                         origin=dict(exp=self.key, epoch=winner["epoch"]),
                     ),
                     db,

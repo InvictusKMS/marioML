@@ -41,6 +41,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS candidates(exp TEXT,epoch INTEGER,weights TEXT,data TEXT,PRIMARY KEY(exp,epoch));
             CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,exp TEXT,epoch INTEGER,split TEXT,level TEXT,data TEXT,
                  UNIQUE(exp,epoch,split,level));
+            CREATE INDEX IF NOT EXISTS run_pages ON runs(exp);
+            CREATE INDEX IF NOT EXISTS by_weights ON runs(json_extract(data,'$.weights'));
             CREATE TABLE IF NOT EXISTS generations(exp TEXT,num INTEGER,data TEXT,PRIMARY KEY(exp,num));
             """)
 
@@ -94,12 +96,16 @@ class Store:
         )
         return obj
 
-    def model(self, name, description, net=None, weights=None, origin=None):
+    def model(
+        self, name, description, net=None, weights=None, origin=None, imported=None
+    ):
         name = title(name)
         if net is None:
             net = Network.load(self.file(weights))
         if weights is None:
             weights = self.weights(net)
+        if imported:
+            self.put("provenance", dict(id=weights, card=imported))
         return self.put(
             "model",
             dict(
@@ -111,6 +117,7 @@ class Store:
                 parameters=net.info["parameters"],
                 weights=weights,
                 origin=origin,
+                imported=bool(imported),
                 archived=False,
             ),
         )
@@ -146,7 +153,7 @@ class Store:
             check(row, "Нет такого забега.")
             return json.loads(row[0])
 
-    def history(self, key, after=0):
+    def history(self, key, after=0, generation=0):
         with self.db() as db:
             rows = [
                 dict(json.loads(data), cursor=i)
@@ -158,7 +165,8 @@ class Store:
             generations = [
                 json.loads(r[0])
                 for r in db.execute(
-                    "SELECT data FROM generations WHERE exp=? ORDER BY num", (key,)
+                    "SELECT data FROM generations WHERE exp=? AND num>? ORDER BY num",
+                    (key, generation),
                 )
             ]
         return dict(rows=rows, generations=generations)

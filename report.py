@@ -1,10 +1,16 @@
 """Local training studio and optional self-contained React snapshots."""
 
 import argparse
+import os
 import json
 import webbrowser
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+# Small per-decision matrix products are faster without a thread pool.
+if __name__ == "__main__":
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 from mario_ai.config import ROOT
 from mario_ai.inspection import weight_block

@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import threading
 import time
 from collections import deque
@@ -12,7 +13,7 @@ from mario_ai.env.snes import Snes, default_core
 from mario_ai.training.session import leader_weights
 from train import STATES, digest
 
-from .compare import compare
+from .compare import compare, summary
 from .engine import Engine, experiment
 from .inspect import frames, render
 from .network import PRESETS, Network, check, integer, plan
@@ -65,10 +66,22 @@ class Service:
                     busy=bool(self.studio.busy()),
                 )
         key = q["id"]
+        if route == "provenance":
+            return s.get("provenance", s.get("model", key)["weights"])["card"]
         if route == "history":
-            return s.history(key, integer(int(q.get("after", 0)), 0, 2**53))
-        if route == "download":
-            return s.file(s.get("model", key)["weights"])
+            return s.history(
+                key,
+                integer(int(q.get("after", 0)), 0, 2**53),
+                int(q.get("generation", 0)),
+            )
+        if route in ("card", "download"):
+            m = s.get("model", key)
+            card = self.card(m)
+            if route == "card":
+                return card
+            buf = io.BytesIO()
+            Network.load(s.file(m["weights"])).save(buf, card)
+            return buf.getvalue()
         if route == "media":
             return {"ready": s.file(s.run(key)["id"], ".mp4").is_file()}
         if route == "frames":
@@ -93,6 +106,68 @@ class Service:
                     data.append(float(v.flat[idx]))
             return data
         raise ValueError("Неизвестная операция.")
+
+    def card(self, m):
+        # References stay local. Never accept links or file IDs from imported metadata.
+        with self.store.db() as db:
+            records = [
+                json.loads(r[0])
+                for r in db.execute(
+                    "SELECT data FROM runs WHERE json_extract(data,'$.weights')=? ORDER BY rowid",
+                    (m["weights"],),
+                )
+            ]
+        history = []
+        for exp in self.store.all("experiment"):
+            if m["id"] in exp["models"] or exp["id"] == (m.get("origin") or {}).get(
+                "exp"
+            ):
+                history.append(
+                    dict(
+                        id=exp["id"],
+                        name=exp["name"],
+                        epochs=exp["epochs"],
+                        runs=exp["runs"],
+                    )
+                )
+        origin = m.get("origin")
+        cfg = (
+            self.store.get("experiment", origin["exp"])["cfg"]
+            if origin
+            else next(
+                (
+                    e["cfg"]
+                    for e in self.store.all("experiment")
+                    if m["id"] in e["models"] and not e["test"]
+                ),
+                None,
+            )
+        )
+        return dict(
+            id=m["id"],
+            name=m["name"],
+            description=m["description"],
+            created=m["created"],
+            origin=origin,
+            cfg=cfg,
+            history=history,
+            parameters=m["parameters"],
+            results={
+                k: summary([r for r in records if r["split"] == k])
+                for k in ("train", "validation", "test")
+            },
+            videos=[
+                dict(
+                    id=r["id"],
+                    epoch=r["epoch"],
+                    exp=r["exp"],
+                    level=r["start"],
+                    split=r["split"],
+                )
+                for r in records
+                if r["recorded"]
+            ],
+        )
 
     def post(self, route, b):
         s = self.store
@@ -121,9 +196,20 @@ class Service:
         if route == "model":
             opts = {}
             if b.get("file"):
-                opts["net"] = Network.load(
-                    io.BytesIO(base64.b64decode(b["file"], validate=True))
-                )
+                buf = io.BytesIO(base64.b64decode(b["file"], validate=True))
+                opts["net"] = Network.load(buf)
+                buf.seek(0)
+                with np.load(buf, allow_pickle=False) as src:
+                    if "metadata" in src:
+                        card = json.loads(src["metadata"].item()).get("card")
+                        if isinstance(card, dict):
+                            if not b.get("description"):
+                                b["description"] = str(card.get("description", ""))[
+                                    :2000
+                                ]
+                            if not b.get("name"):
+                                b["name"] = card.get("name")
+                            opts["imported"] = card
             elif b.get("legacy"):
                 opts["net"] = Network.load(
                     leader_weights(self.studio.folder(b["legacy"]))
@@ -265,7 +351,12 @@ class Service:
             except Exception as exc:
                 self.live(f"Ошибка — {exc}", error=str(exc))
             finally:
-                self.live(running=False, paused=False)
+                self.live(
+                    running=False,
+                    paused=False,
+                    stopped=self.job["stopping"],
+                    stopping=False,
+                )
 
         self.studio.worker = threading.Thread(target=execute)
         self.studio.worker.start()

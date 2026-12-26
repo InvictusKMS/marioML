@@ -189,10 +189,55 @@ export function Training({
     act("program", { cfg, name: title, id }, (x) => select(x.id));
   return (
     <div className="stack">
+      {page === "Программы обучения" && (
+        <section>
+          <h2>Последовательность этапов</h2>
+          <p>
+            Для каждого этапа выберите сохранения, критерий и награды. При
+            переходе лучшие сети сохранят свои веса.
+          </p>
+          <div className="pipeline">
+            {cfg.stages.map((s, i) => (
+              <div key={i}>
+                <b>
+                  {i + 1} · {s.name}
+                </b>
+                <small>
+                  Карт {s.levels.length} · до {s.generations} поколений ·{" "}
+                  {s.percent}% успеха
+                </small>
+              </div>
+            ))}
+          </div>
+          <button
+            onClick={() => {
+              stages(
+                [
+                  ["Движение", "pixel", 300],
+                  ["Прыжки через пропасти", "pixel", 800],
+                  ["Сбор монет", "coin", 3],
+                  ["Посадка на Йоши", "mount", 1],
+                  ["Ягоды", "berry", 1],
+                  ["Прохождение уровня", "goal", 1],
+                  ["Несколько карт", "goal", 1],
+                ].map(([name, criterion, target]) => ({
+                  ...defaults(env).stages[0],
+                  name,
+                  criterion,
+                  target,
+                  levels: [],
+                })),
+              );
+            }}
+          >
+            Загрузить пример из семи этапов
+          </button>
+        </section>
+      )}
       <section>
         <div className="between">
           <h2>Популяционная эволюция</h2>
-          <a href="?legacy">Legacy Evolution ↗</a>
+          <a href="?legacy">Legacy Evolution</a>
         </div>
         <div className="formline">
           <Field
@@ -304,6 +349,11 @@ export function Training({
       <Storage cfg={cfg} setCfg={setCfg} />
       <section>
         <h2>Новый эксперимент</h2>
+        <p>
+          Размер партии — {fmt(batch)} эпох. Это {Math.floor(batch / n) || 0}{" "}
+          полных поколений и {batch % n || 0} дополнительных моделей, если
+          программа не завершится раньше.
+        </p>
         <div className="formline">
           <Field
             label="Название эксперимента"

@@ -27,7 +27,7 @@ def layout(net):
     )
 
 
-def episode(game, net, stage, stall, path, live):
+def episode(game, net, stage, stall, path, live, control=lambda: None):
     net.reset()
     _, state = game.reset()
     events = Events(state)
@@ -53,6 +53,10 @@ def episode(game, net, stage, stall, path, live):
             out = files.enter_context(path.with_suffix(".bin").open("wb"))
             entry = np.zeros(1, dtype=layout(net))
         for index in range(stage["limit"] * FPS):
+            if index % 10 == 0:
+                before = perf_counter()
+                control()
+                started += perf_counter() - before
             rgb = game.color_frame()
             obs = observe(rgb, net.a)
             stack.append(obs)
@@ -68,7 +72,7 @@ def episode(game, net, stage, stall, path, live):
                 entry["memory"] = net.memory
                 entry["crc"] = zlib.crc32(pixels.tobytes())
             start = perf_counter()
-            layers, hidden, scores = net.trace(pixels)
+            layers, _, scores = net.trace(pixels)
             elapsed += perf_counter() - start
             actions = net.actions(scores, index)
             pressed.update(actions)
@@ -82,7 +86,7 @@ def episode(game, net, stage, stall, path, live):
                 entry["scores"] = scores
                 entry["distance"] = events.counts["pixel"]
                 out.write(entry.tobytes())
-            if index % 10 == 0:
+            if index % 10 == 0 or state.finish_reason:
                 live(index + 1, net.memory.tolist(), events.counts["pixel"], actions)
             if state.finish_reason:
                 reason = state.finish_reason

@@ -219,9 +219,6 @@ class Snes:
         self.keys = sum(
             1 << bit for bit, down in zip((7, 1, 0, 6), buttons, strict=True) if down
         )
-        return self.image_after_step(on_frame)
-
-    def image_after_step(self, on_frame):
         state = self._advance(on_frame, None)
         return self.image(), state
 

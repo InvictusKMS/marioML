@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { fmt, api, url } from "./api";
 import { Field, Diagram } from "./Builder";
 import { options, Checks } from "./Training";
-import { Chart } from "./Analytics";
+import { Chart, Figures, splits } from "./Analytics";
 function description(a) {
   return (
     a.frames +
@@ -185,6 +185,23 @@ function Model({ m, env, act, setModel, setChosen, go, select, setA }) {
     act("edit", { name, description, archived, id: m.id }, () => {
       if (archived) setModel("");
     });
+  const [card, setCard] = useState(),
+    [imported, setImported] = useState(),
+    [error, fail] = useState("");
+  const revision = env.experiments.reduce((s, e) => s + e.runs, 0);
+  useEffect(() => {
+    let valid = true;
+    api("lab/card", { id: m.id })
+      .then((v) => valid && setCard(v))
+      .catch((e) => fail(e.message));
+    if (m.imported)
+      api("lab/provenance", { id: m.id })
+        .then((v) => valid && setImported(v))
+        .catch((e) => fail(e.message));
+    return () => {
+      valid = false;
+    };
+  }, [m.id, revision]);
   const history = env.experiments.filter(
     (e) => e.models.includes(m.id) || e.id === m.origin?.exp,
   );
@@ -241,6 +258,55 @@ function Model({ m, env, act, setModel, setChosen, go, select, setA }) {
           {m.archived ? "Восстановить" : "Архивировать"}
         </button>
       </div>
+      {error && <p role="alert">{error}</p>}
+      {card && (
+        <>
+          <h3>Результаты этих весов</h3>
+          {Object.entries(card.results).map(([k, r]) =>
+            r.n ? (
+              <div key={k}>
+                <h3>{splits[k]}</h3>
+                <Figures
+                  values={{
+                    Забеги: r.n,
+                    "Средняя дистанция": r.mean,
+                    "Лучшая дистанция": r.best,
+                    "Финиши, %": r.goal,
+                    "Решение, мс": r.ms,
+                  }}
+                />
+              </div>
+            ) : null,
+          )}
+          {!card.history.length && <p>Для замеров запустите тест.</p>}
+          {card.videos.length > 0 && (
+            <details>
+              <summary>Записи · {card.videos.length}</summary>
+              <div className="scroll">
+                {card.videos
+                  .slice(-100)
+                  .reverse()
+                  .map((v) => (
+                    <button
+                      key={v.id}
+                      className="link"
+                      onClick={() => select(v.exp, "Забеги", v.id)}
+                    >
+                      {splits[v.split]} · № {v.epoch} · {v.level}
+                    </button>
+                  ))}
+              </div>
+            </details>
+          )}
+        </>
+      )}
+      {imported && (
+        <p>
+          Импорт из файла · {String(imported.name)} · исходный идентификатор{" "}
+          {String(imported.id)}. Импортированная история не участвует в
+          локальных измерениях.
+        </p>
+      )}
       <h3>Обучение и проверки</h3>
       {history.length ? (
         history.map((e) => (

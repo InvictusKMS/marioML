@@ -44,11 +44,11 @@ def preset(filters=(12, 16), units=24, size=84, buttons=BUTTONS):
 
 PRESETS = {
     "PixelCNN v1": preset((8, 8), 12),
-    "PixelCNN v2": preset(),
+    "PixelCNN v2": dict(preset(), pulse=10),
     "Small": preset((4, 6), 8, 60),
     "Medium": preset((16, 24), 48),
     "Large": preset((24, 32), 96, 112),
-    "Recurrent": dict(preset(), memory=16),
+    "Recurrent": dict(preset(), memory=16, pulse=10),
     "Custom": preset(),
 }
 
@@ -165,7 +165,7 @@ class Network:
         self.a = deepcopy(a)
         self.info = plan(a)
         self.buttons = [o["key"] for o in a["outputs"]]
-        self.params = params
+        self.params = {k: params[k] for k in self.info["shapes"] if k in params}
         check(params.keys() == self.info["shapes"].keys(), "Неверный набор весов.")
         for k, shape in self.info["shapes"].items():
             v = params[k]
@@ -203,8 +203,10 @@ class Network:
             params[key] = data.astype("f")
         return cls(a, params)
 
-    def save(self, path):
-        meta = json.dumps(dict(version=FORMAT, architecture=self.a), allow_nan=False)
+    def save(self, path, card=None):
+        meta = json.dumps(
+            dict(version=FORMAT, architecture=self.a, card=card), allow_nan=False
+        )
         np.savez_compressed(path, metadata=meta, **self.params)
 
     @classmethod

@@ -334,7 +334,7 @@ export function Runs(props) {
       ),
     )
     .reverse();
-  const row = rows.find((x) => x.id === run) || selected[0];
+  const row = selected.find((x) => x.id === run) || selected[0];
   const pick = (k, label, opts) => (
     <Field
       label={label}

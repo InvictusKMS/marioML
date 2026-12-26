@@ -23,6 +23,7 @@ class Events:
     def __init__(self, start):
         self.prev = start
         self.mounted = start.riding
+        self.dropped_mushrooms = 0
         self.high = {}
         self.visits = defaultdict(Counter)
         self.current = Counter()
@@ -71,6 +72,12 @@ class Events:
         mushroom = (p.power == 0 and s.power == 1) or (
             s.reserve == 1 and p.reserve != 1 and s.power == p.power
         )
+        # Don't pay for dropping and catching a reserve item repeatedly.
+        if p.reserve == 1 and s.reserve == 0:
+            self.dropped_mushrooms += 1
+        if mushroom and self.dropped_mushrooms:
+            self.dropped_mushrooms -= 1
+            mushroom = False
         # A second visit can only improve the highest count for this room.
         for name, n in [
             ("coin", items.coins),

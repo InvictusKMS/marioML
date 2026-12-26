@@ -409,3 +409,20 @@
     white-space: nowrap;
   }
 }
+.lab .stack {
+  text-align: left;
+}
+.lab .job h2,
+.lab .between > span,
+.lab section h2 {
+  overflow-wrap: anywhere;
+}
+.lab .stack > .pair > section {
+  align-content: start;
+}
+.lab .formline > label:has(select) {
+  max-width: 100%;
+}
+.lab .stack > section > .tools:only-child {
+  flex-wrap: wrap;
+}

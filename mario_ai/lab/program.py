@@ -32,6 +32,10 @@ def validate(cfg, train, validation):
     check(1 <= len(cfg["stages"]) <= 50, "Добавьте этап.")
     for stage in cfg["stages"]:
         check(
+            isinstance(stage["name"], str) and 0 < len(stage["name"].strip()) <= 100,
+            "Укажите название этапа.",
+        )
+        check(
             stage["levels"]
             and set(stage["levels"]) <= set(train)
             and len(set(stage["levels"])) == len(stage["levels"]),

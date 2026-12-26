@@ -3,6 +3,8 @@
 import base64
 import zlib
 from collections import deque
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -14,7 +16,6 @@ from mario_ai.visualization import text
 
 from .episode import FPS, layout
 from .network import Network, check, integer, observe
-from .store import uid
 
 
 def replay(store, row, start, stop):
@@ -151,7 +152,13 @@ def render(store, row, control):
     target = store.file(row["id"], ".mp4")
     if target.is_file():
         return
-    tmp = store.file(uid(), ".part.mp4")
+    with TemporaryDirectory(dir=store.root, ignore_cleanup_errors=True) as folder:
+        tmp = Path(folder) / "movie.mp4"
+        _encode(store, row, control, tmp)
+        retry_locked(tmp.replace, target)
+
+
+def _encode(store, row, control, tmp):
     with encoder(tmp, FPS) as pipe:
         for i, (net, rgb, stack, layers, h, scores, keys, distance) in enumerate(
             replay(store, row, 0, row["frames"])
@@ -201,4 +208,3 @@ def render(store, row, control):
                         width=max(1, 440 // len(net.memory)),
                     )
             pipe.write(frame.tobytes())
-    retry_locked(tmp.replace, target)

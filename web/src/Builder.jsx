@@ -88,7 +88,7 @@ export const fields =
   );
 const activations = {
   relu: "ReLU",
-  tanh: "Тангенс",
+  tanh: "Гиперболический тангенс",
   sigmoid: "Сигмоида",
   linear: "Линейная",
 };
@@ -122,7 +122,15 @@ export function Diagram({ info }) {
 export function Builder({ env, a, setA, act, go }) {
   const [name, setName] = useState("Моя сеть"),
     [info, show] = useState(),
-    [id, setId] = useState("PixelCNN v2");
+    [id, setId] = useState(
+      () =>
+        env.architectures.find((i) => JSON.stringify(i.a) === JSON.stringify(a))
+          ?.id ||
+        Object.keys(env.presets).find(
+          (k) => JSON.stringify(env.presets[k]) === JSON.stringify(a),
+        ) ||
+        "Custom",
+    );
   const choices = {
     ...env.presets,
     ...Object.fromEntries(env.architectures.map((x) => [x.id, x.a])),
