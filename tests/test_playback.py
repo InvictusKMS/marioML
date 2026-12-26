@@ -5,11 +5,12 @@ from contextlib import contextmanager
 from http.client import HTTPConnection
 from threading import Thread
 
-from mario_ai.lab.inspect import frames
+from test_engine import LEVELS, Engine, Fake, setup
+
 from mario_ai.lab.episode import layout
+from mario_ai.lab.inspect import frames
 from mario_ai.server import make_server
 from mario_ai.studio import Studio
-from test_engine import Engine, Fake, LEVELS, setup
 
 
 @contextmanager
@@ -72,3 +73,125 @@ def test_stream_never_displays_unverified_frame(tmp_path):
         packets = [json.loads(line) for line in response]
         assert [p["frame"] for p in packets[:-1]] == [0, 1]
         assert "журнала" in packets[-1]["error"]
+
+
+def test_milestones_across_batches_and_starts(tmp_path):
+    import numpy as np
+    from test_engine import CFG, STAGE
+
+    from mario_ai.lab.network import PRESETS, Network
+    from mario_ai.lab.program import validate
+
+    store, exp = setup(tmp_path)
+    a = dict(PRESETS["Small"], conv=[], dense=[], width=8, height=8)
+    model = store.model("Сеть", "", Network.random(a, np.random.default_rng(7)))
+    exp["models"] = [model["id"]]
+    exp["cfg"] = dict(
+        CFG,
+        stages=[dict(STAGE, generations=120)],
+        validate=0,
+        checkpoint=100,
+        record="milestones",
+    )
+    validate(exp["cfg"], LEVELS[:2], LEVELS[2:3])
+    Engine(store, exp, Fake(), LEVELS).run(99)
+    saved = store.get("experiment", exp["id"])
+    Engine(store, saved, Fake(), LEVELS).run(102)
+    recorded = [r for r in store.rows(exp["id"]) if r["recorded"]]
+    assert [(r["epoch"], r["start"]) for r in recorded] == [
+        (i, level) for i in (1, 101, 201) for level in LEVELS[:2]
+    ]
+    for r in recorded:
+        assert frames(store, r, 0, 1)["graph"] == []
+
+
+def test_graph_order_and_grouped_contributions(tmp_path):
+    import numpy as np
+
+    from mario_ai.lab.inspect import output_terms, topology
+    from mario_ai.lab.network import PRESETS, Network
+
+    for changes, names in [
+        (
+            {"color": True, "memory": 5, "position": "before"},
+            ["conv1", "conv2", "gru", "hidden"],
+        ),
+        ({"dense": []}, ["conv1", "conv2"]),
+        ({"conv": [], "dense": [], "color": True}, []),
+        (
+            {"conv": [], "memory": 6, "dense": PRESETS["Small"]["dense"] * 2},
+            ["hidden", "hidden2", "gru"],
+        ),
+    ]:
+        a = dict(PRESETS["Small"], **changes)
+        net = Network.random(a, np.random.default_rng(4))
+        graph = topology(net)
+        assert [layer["name"] for layer in graph] == names
+        groups = a["frames"]
+        for layer in graph:
+            assert all(0 <= j < groups for ids in layer["incoming"] for j in ids)
+            groups = len(layer["incoming"])
+        h = np.random.default_rng(1).random(net.params["buttons.weight"].shape[1])
+        terms = output_terms(net, h, groups)
+        assert terms.shape == (len(net.buttons), groups)
+        assert np.allclose(terms.sum(axis=1), net.params["buttons.weight"] @ h)
+
+
+def test_http_comparison_matches_decisions_and_freezes_shorter_run(tmp_path):
+    from dataclasses import replace
+
+    from test_engine import CFG, STAGE
+
+    class Short(Fake):
+        def play_keys(self, keys, tick):
+            self.i += 1
+            self.s = replace(self.s, x=self.i, animation=9 if self.i == 2 else 0)
+            tick(self.s)
+            return self.s
+
+    store, exp = setup(tmp_path / "logs" / "lab")
+    exp["cfg"] = dict(CFG, stages=[dict(STAGE, generations=8)], validate=0)
+    Engine(store, exp, Short(), LEVELS).run(1)
+    Engine(store, exp, Fake(), LEVELS).run(10)
+    rows = store.rows(exp["id"])
+    same = rows[::2]
+    assert [r["frames"] for r in same][:2] == [2, 6]
+    reference = [frames(store, r, 0, r["frames"]) for r in same[:10]]
+    with client(tmp_path) as conn:
+
+        def request(items, start=0):
+            keys = ",".join(r["id"] for r in items)
+            conn.request("GET", f"/api/lab/comparison?id={keys}&start={start}&count=60")
+            return conn.getresponse()
+
+        for start in (0, 4):
+            response = request(same[:10], start)
+            assert response.status == 200
+            tracks = [None] * 10
+            for i in range(start, 6):
+                packet = json.loads(response.readline())
+                assert packet["frame"] == i and len(packet["tracks"]) == 10
+                for j, item in enumerate(packet["tracks"]):
+                    if i == start:
+                        assert item["graph"] == reference[j]["graph"]
+                    if item is not None:
+                        tracks[j] = item
+                    frame = min(i, same[j]["frames"] - 1)
+                    assert tracks[j]["frame"] == frame
+                    step = tracks[j]["step"]
+                    ref = reference[j]["steps"][frame]
+                    for field in (
+                        "activity",
+                        "hidden",
+                        "scores",
+                        "pressed",
+                        "distance",
+                    ):
+                        assert step[field] == ref[field]
+                    for terms, top in zip(ref["terms"], step["strongest"]):
+                        assert all(terms[k] == value for k, value in top)
+                    assert "maps" not in step and "inputs" not in step
+            assert not response.read()
+        for items in (same, rows[:2], same[:1] * 2):
+            bad = request(items)
+            assert bad.status == 400 and json.loads(bad.read())["error"]

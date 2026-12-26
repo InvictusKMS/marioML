@@ -23,7 +23,7 @@ def validate(cfg, train, validation):
     integer(cfg["repeat"], 0, 10000)
     integer(cfg["validate"], 0, 10000)
     integer(cfg["checkpoint"], 1, 10000)
-    check(cfg["record"] in ("all", "first", "off"))
+    check(cfg["record"] in ("all", "milestones", "first", "off"))
     size(cfg["ga"])
     check(
         set(cfg["validation"]) <= set(validation),

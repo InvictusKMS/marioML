@@ -103,11 +103,14 @@ class Engine:
         self.control()
         self.game.select_level(self.levels.index(level))
         record = self.cfg["record"]
+        # Count across batches, population boundaries and stage changes.
+        milestone = split == "train" and (epoch - 1) % 100 == 0
         key = uid()
         path = (
             self.store.file(key, ".mkv")
             if split in ("test", "validation")
             or record == "all"
+            or (milestone and record != "off")
             or (record == "first" and candidate["slot"] == 1)
             else None
         )

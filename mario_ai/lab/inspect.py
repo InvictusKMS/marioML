@@ -3,6 +3,7 @@
 import base64
 import zlib
 from collections import deque
+from contextlib import ExitStack, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -126,7 +127,57 @@ def links(net, h, n):
     return result
 
 
-def packets(store, row, start, count, *, compact=False):
+def topology(net):
+    """Strongest inbound weight groups per unit, in actual inference order.
+
+    Group input pixels by frame, convolutional activations by feature map and
+    the external weights of the three GRU gates by memory unit. Hidden edges
+    describe connectivity, not a decomposition of a nonlinear activation.
+    """
+    previous = net.a["frames"]
+    graph = []
+    for layer in net.info["layers"][1:-1]:
+        name = layer["name"]
+        size = layer["shape"][0]
+        weights = net.params[name + ".weight"]
+        if name == "gru":
+            weights = weights[:, :-size].reshape(3, size, -1).transpose(1, 0, 2)
+            weights = weights.reshape(size, 3, previous, -1).transpose(0, 2, 1, 3)
+        strength = np.abs(weights.reshape(size, previous, -1)).sum(axis=2)
+        n = min(previous, 4)
+        top = np.argpartition(-strength, n - 1, axis=1)[:, :n]
+        incoming = [
+            [int(j) for j in ids if strength[i, j] > 0] for i, ids in enumerate(top)
+        ]
+        graph.append(dict(name=name, incoming=incoming))
+        previous = size
+    return graph
+
+
+def signals(stack, layers):
+    # One value per input frame / filter. Dense and GRU values are in hidden.
+    return {
+        "input": [float(x.mean() / 255) for x in stack],
+        **{k: v.mean(axis=(1, 2)).tolist() for k, v in layers.items() if v.ndim == 3},
+    }
+
+
+def output_terms(net, h, groups):
+    """Exact signed contributions before the output bias, grouped like the graph."""
+    terms = (net.params["buttons.weight"] * h).reshape(len(net.buttons), groups, -1)
+    return terms.sum(axis=2) if terms.shape[2] > 1 else terms[:, :, 0]
+
+
+def preview_image(rgb):
+    if rgb.shape[1] > 192:
+        rgb = cv2.resize(rgb, (192, 144), interpolation=cv2.INTER_AREA)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    return base64.b64encode(
+        cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 88])[1]
+    ).decode()
+
+
+def packets(store, row, start, count, *, compact=False, preview=False):
     """Keep one decoder open for the range. Only the first stack needs a prefix."""
     end = min(start + integer(count, 1, 60 if compact else 15), row["frames"])
 
@@ -137,25 +188,75 @@ def packets(store, row, start, count, *, compact=False):
     for i, (net, rgb, stack, layers, h, scores, keys, distance) in enumerate(
         replay(store, row, start, end), start
     ):
-        if inputs is None:
-            inputs = [encode_input(x) for x in stack]
+        groups = len(layers[next(reversed(layers))]) if layers else len(stack)
+        terms = output_terms(net, h, groups)
+        step = dict(
+            image=preview_image(rgb) if preview else png(rgb),
+            activity=signals(stack, layers),
+            hidden={k: v.tolist() for k, v in layers.items() if v.ndim == 1},
+            scores=scores.tolist(),
+            pressed=keys,
+            distance=distance,
+        )
+        if preview:
+            # Keep the shared player light even with 2,048-unit layers.
+            top = np.argpartition(-abs(terms), min(4, groups) - 1, axis=1)[:, :4]
+            step["strongest"] = [
+                [[int(j), float(values[j])] for j in ids]
+                for values, ids in zip(terms, top)
+            ]
         else:
-            inputs = inputs[1:] + [encode_input(stack[-1])]
-        yield dict(
-            frame=i,
-            buttons=net.buttons,
-            bias=net.params["buttons.bias"].tolist(),
-            step=dict(
-                image=png(rgb),
+            if inputs is None:
+                inputs = [encode_input(x) for x in stack]
+            else:
+                inputs = inputs[1:] + [encode_input(stack[-1])]
+            step.update(
                 inputs=inputs[-1:] if compact and i > start else inputs,
                 maps={k: tiles(v) for k, v in layers.items() if v.ndim == 3},
-                hidden={k: v.tolist() for k, v in layers.items() if v.ndim == 1},
-                scores=scores.tolist(),
-                pressed=keys,
                 edges=links(net, h, 64),
-                distance=distance,
-            ),
-        )
+                terms=terms.tolist(),
+            )
+        packet = dict(frame=i, buttons=net.buttons, step=step)
+        if not preview:
+            packet["bias"] = net.params["buttons.bias"].tolist()
+        if i == start:
+            packet["graph"] = topology(net)
+        yield packet
+
+
+def comparison_packets(store, ids, start, count):
+    """One HTTP stream and a common decision index for up to ten recordings."""
+    check(
+        1 <= len(ids) <= 10 and len(set(ids)) == len(ids),
+        "Выберите от 1 до 10 разных записей.",
+    )
+    rows = [store.run(key) for key in ids]
+    check(
+        len({(r["exp"], r["split"], r["start"]) for r in rows}) == 1,
+        "Для сравнения выберите один эксперимент, выборку и старт.",
+    )
+    length = max(r["frames"] for r in rows)
+    check(0 <= start < length, "Нет записи для этого кадра.")
+    stop = min(length, start + integer(count, 1, 60))
+    with ExitStack() as stack:
+        streams = [
+            stack.enter_context(
+                closing(
+                    packets(
+                        store,
+                        row,
+                        min(start, row["frames"] - 1),
+                        count,
+                        compact=True,
+                        preview=True,
+                    )
+                )
+            )
+            for row in rows
+        ]
+        # After a seek even finished tracks need their last verified frame.
+        for index in range(start, stop):
+            yield dict(frame=index, tracks=[next(stream, None) for stream in streams])
 
 
 def frames(store, row, start, count):
@@ -163,6 +264,7 @@ def frames(store, row, start, count):
     batch = list(packets(store, row, start, count))
     return dict(
         steps=[item["step"] for item in batch],
+        graph=batch[0]["graph"],
         buttons=batch[0]["buttons"],
         bias=batch[0]["bias"],
     )

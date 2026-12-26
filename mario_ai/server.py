@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/lab/")
             else studio.get(url.path, query)
         )
-        if url.path == "/api/lab/playback":
+        if url.path in ("/api/lab/playback", "/api/lab/comparison"):
             return self.stream_playback(result)
         if isinstance(result, bytes):
             self.headers_for(200, "application/octet-stream", len(result))
