@@ -1,5 +1,6 @@
 """Сравнение неизменяемых весов с отдельным срезом истории обучения."""
 
+import json
 from statistics import fmean, pstdev
 from .network import check
 
@@ -35,16 +36,40 @@ def compare(store, ids, test):
     for key in ids:
         m = store.get("model", key)
         origin = m["origin"]
-        train = []
+        exact = []
+        wall = runs = 0
+        baseline = None
         if origin:
-            train = [
-                r
-                for r in store.rows(origin["exp"], end=origin["epoch"])
-                if r["split"] == "train"
-            ]
+            with store.db() as db:
+                args = (origin["exp"], origin["epoch"])
+                where = " FROM runs WHERE exp=? AND epoch<=? AND split='train'"
+                runs, wall = db.execute(
+                    "SELECT COUNT(*),COALESCE(SUM(json_extract(data,'$.wall')),0)"
+                    + where,
+                    args,
+                ).fetchone()
+                first = db.execute(
+                    "SELECT AVG(json_extract(data,'$.counts.pixel')) FROM runs WHERE exp=? AND epoch=1 AND split='train'",
+                    (origin["exp"],),
+                ).fetchone()
+                baseline = first[0]
+                exact = [
+                    json.loads(data)
+                    for (data,) in db.execute(
+                        "SELECT data" + where + " AND epoch=? ORDER BY rowid",
+                        (*args, origin["epoch"]),
+                    )
+                ]
+        else:
+            with store.db() as db:
+                exact = [
+                    json.loads(data)
+                    for (data,) in db.execute(
+                        "SELECT data FROM runs WHERE json_extract(data,'$.weights')=? AND split='train' ORDER BY rowid",
+                        (m["weights"],),
+                    )
+                ]
         frozen = [r for r in tests if r["model"] == key]
-        exact = [r for r in train if r["weights"] == m["weights"]]
-        wall = sum(r["wall"] for r in train)
         stats = summary(frozen or exact)
         values = [r["counts"]["pixel"] for r in (frozen or exact)]
         results.append(
@@ -53,9 +78,9 @@ def compare(store, ids, test):
                 stats=stats,
                 values=values,
                 seconds=wall,
-                runs=len(train),
-                efficiency=(max(values) - train[0]["counts"]["pixel"]) / len(train)
-                if train and values and not test
+                runs=runs,
+                efficiency=(fmean(values) - baseline) / runs
+                if runs and values and not test and baseline is not None
                 else None,
                 familiar=summary(
                     [

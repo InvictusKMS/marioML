@@ -267,3 +267,27 @@ def test_resume_during_validation(tmp_path):
         and exp["epochs"] == 3
         and len(store.history(exp["id"])["generations"]) == 1
     )
+
+
+def test_card_and_integrity(tmp_path):
+    import base64
+    from mario_ai.studio import Studio
+    from mario_ai.lab.inspect import frames
+
+    store, exp = setup(tmp_path / "logs" / "lab")
+    Engine(store, exp, Fake(), LEVELS).run(2)
+    lab = Studio(tmp_path).lab
+    m = store.all("model")[0]
+    payload = lab.get("download", m)
+    imported = lab.post(
+        "model", dict(name="Перенос", file=base64.b64encode(payload).decode())
+    )
+    info = lab.get("provenance", imported)
+    assert info["cfg"] == CFG and info["id"] == m["id"]
+    assert len(info["videos"]) == 3 and info["results"]["validation"]["n"] == 1
+    assert not lab.get("card", imported)["videos"]
+    row = store.rows(exp["id"])[0]
+    with store.file(row["id"], ".bin").open("r+b") as log:
+        log.write(b"\x00" * 90)
+    with pytest.raises(ValueError):
+        frames(store, row, 0, 1)

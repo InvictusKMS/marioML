@@ -267,7 +267,7 @@ class Service:
             test = route == "test"
             models = b["models"]
             check(
-                1 <= len(models) <= 100
+                1 <= len(models) <= 32
                 and len(set(models)) == len(models)
                 and (test or len(models) == 1),
                 "Выберите модели.",

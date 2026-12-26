@@ -132,7 +132,15 @@ def training_inputs(args, saved):
     if not args.best_only:
         for section in ("test", "validation"):
             reserved = (ROOT / "game" / section).resolve()
-            if any(path.resolve().is_relative_to(reserved) for path in states):
+            protected = {
+                digest(p)
+                for p in reserved.rglob("*")
+                if p.is_file() and p.suffix.lower() in STATES
+            }
+            if any(
+                path.resolve().is_relative_to(reserved) or digest(path) in protected
+                for path in states
+            ):
                 raise ValueError(
                     "Тестовые и проверочные старты нельзя использовать для обучения."
                 )

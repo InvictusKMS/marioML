@@ -205,8 +205,11 @@ class Network:
 
     def save(self, path, card=None):
         meta = json.dumps(
-            dict(version=FORMAT, architecture=self.a, card=card), allow_nan=False
-        )
+            dict(version=FORMAT, architecture=self.a, card=card),
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
         np.savez_compressed(path, metadata=meta, **self.params)
 
     @classmethod
