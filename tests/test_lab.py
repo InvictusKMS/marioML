@@ -57,3 +57,17 @@ def test_population():
     assert get(6, 8)[1]["rate"] > get(6)[1]["rate"]
     with pytest.raises(ValueError):
         breed(pool[0], Network.random(PRESETS["Large"], rng), "weight", 1, 0, rng)
+
+
+def test_program():
+    from mario_ai.lab.program import initial, schedule, advance
+
+    s = dict(levels=["a"], criterion="coin", target=2, percent=50, generations=5)
+    cfg = dict(stages=[s, dict(s, levels=["b"])], repeat=1)
+    rows = [
+        dict(epoch=i, counts={"coin": i}, fitness=i, reason="timeout", split="train")
+        for i in [1, 2]
+    ]
+    state, summary = advance(cfg, initial(), rows, 0.2)
+    assert summary["passed"] and state["previous"] == [2, 1]
+    assert [l for l, _, _ in schedule(cfg, state)] == ["b", "a"]

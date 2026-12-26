@@ -29,3 +29,12 @@ snes9x_libretro.*
 !/game/test/README.md
 
 web/node_modules/
+!/game/train/
+!/game/validation/
+/game/train/*
+/game/validation/*
+!/game/train/README.md
+!/game/validation/README.md
+!/game/train/yoshi/
+/game/train/yoshi/*
+!/game/train/yoshi/README.md
