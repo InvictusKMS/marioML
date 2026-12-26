@@ -31,3 +31,29 @@ def test_wram():
     s = GameState.from_wram(ram)
     assert s.riding and s.power == s.reserve == s.sprites == s.tongue == 1
     assert Events(s).result("timeout", 0, REWARDS)["fitness"] == 0
+
+
+def test_population():
+    import numpy as np
+    import pytest
+    from collections import Counter
+    from mario_ai.lab.network import Network, PRESETS
+    from mario_ai.lab.population import GA, size, individual, breed
+
+    a = PRESETS["Small"]
+    rng = np.random.default_rng(1)
+    pool = [Network.random(a, rng) for i in range(size(GA))]
+
+    def get(i, stale=0):
+        return individual(GA, a, 42, 2, i, list(range(32)), pool.__getitem__, stale, 1)
+
+    assert Counter(get(i)[1]["kind"] for i in range(32)) == dict(
+        elite=4, neuron=6, weight=6, light=8, strong=4, random=4
+    )
+    for i in range(4):
+        assert get(i)[0] is pool[i]
+    for k, v in get(6)[0].params.items():
+        np.testing.assert_array_equal(get(6)[0].params[k], v)
+    assert get(6, 8)[1]["rate"] > get(6)[1]["rate"]
+    with pytest.raises(ValueError):
+        breed(pool[0], Network.random(PRESETS["Large"], rng), "weight", 1, 0, rng)
