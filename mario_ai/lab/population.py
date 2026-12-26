@@ -1,7 +1,9 @@
 """Детерминированный отбор только по завершённому поколению."""
 
 import math
+
 import numpy as np
+
 from .network import Network, check, integer
 
 GA = dict(

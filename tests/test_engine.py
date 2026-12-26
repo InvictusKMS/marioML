@@ -133,3 +133,54 @@ def test_seek(tmp_path, color, memory):
         assert v.read()[1].shape == (1080, 1920, 3)
         assert v.get(cv2.CAP_PROP_FRAME_COUNT) == 6
         v.release()
+
+
+def test_service(tmp_path, monkeypatch):
+    from mario_ai.studio import Studio
+    from mario_ai.lab import service
+    import base64
+
+    class Game(Fake):
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr(service, "Snes", Game)
+    for name in LEVELS + ["one.sfc", "core.dll"]:
+        p = tmp_path / "game" / name
+        p.parent.mkdir(exist_ok=True, parents=True)
+        p.write_text(name)
+    studio = Studio(tmp_path, core=tmp_path / "game/core.dll")
+    lab = studio.lab
+    m = lab.post("model", dict(name="Новая", a=PRESETS["Small"], seed=3))
+    other = lab.post(
+        "model",
+        dict(
+            name="Копия",
+            file=base64.b64encode(lab.get("download", m).read_bytes()).decode(),
+        ),
+    )
+    assert m["a"] == other["a"]
+    cfg = dict(CFG, rom="one.sfc")
+    args = dict(models=[m["id"]], cfg=cfg, batch=1, name="Серия")
+    with pytest.raises(ValueError):
+        lab.post(
+            "train", dict(args, cfg=dict(cfg, stages=[dict(STAGE, levels=LEVELS[3:])]))
+        )
+    task = lab.post("train", args)
+    studio.worker.join()
+    assert not lab.job["error"]
+    assert len(lab.get("history", task)["rows"]) == 2
+    lab.post("resume", dict(task, batch=1))
+    studio.worker.join()
+    assert len(lab.get("history", task)["rows"]) == 5
+    assert len(lab.get("weight", dict(task, name="buttons.weight", index=0))) == 2
+    (studio.game / LEVELS[0]).write_text("изменение")
+    with pytest.raises(ValueError):
+        lab.post("resume", dict(task, batch=1))
+    assert LEVELS[3] not in studio.catalog()["states"]

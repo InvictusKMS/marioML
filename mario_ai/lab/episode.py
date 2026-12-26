@@ -1,13 +1,15 @@
 """Запись исходного RGB и состояния до решения для точной перемотки."""
 
+import zlib
 from collections import Counter, deque
 from contextlib import ExitStack
 from time import perf_counter
-import zlib
+
 import cv2
 import numpy as np
+
+from .network import check, observe
 from .rewards import Events
-from .network import observe, check
 
 FPS = 30
 

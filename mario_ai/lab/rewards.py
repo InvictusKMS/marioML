@@ -1,6 +1,7 @@
 """Независимый от политики журнал событий. Один вызов на такт SNES."""
 
 from collections import Counter, defaultdict
+
 from mario_ai.perception.tracking import Pickups
 
 REWARDS = dict(

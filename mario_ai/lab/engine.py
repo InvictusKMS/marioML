@@ -1,11 +1,12 @@
 """Одна транзакция на забег, границу эпохи и переход поколения."""
 
 import numpy as np
+
 from .episode import episode
-from .network import Network, integer, check
-from .population import individual, size, signature
+from .network import Network, integer
+from .population import individual, signature, size
 from .program import advance, initial, schedule
-from .store import uid, now, dump, title
+from .store import dump, now, title, uid
 
 
 def experiment(store, name, models, cfg, files, test=False):

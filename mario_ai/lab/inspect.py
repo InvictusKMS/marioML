@@ -7,11 +7,13 @@ from collections import deque
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw
+
+from mario_ai.training.storage import retry_locked
 from mario_ai.video import encoder
 from mario_ai.visualization import text
-from mario_ai.training.storage import retry_locked
-from .network import Network, observe, check, integer
-from .episode import layout, FPS
+
+from .episode import FPS, layout
+from .network import Network, check, integer, observe
 from .store import uid
 
 

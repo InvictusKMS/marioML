@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from mario_ai.config import ROOT
+from mario_ai.lab.service import Service, split
 from mario_ai.inspection import PAGE, inspect_run, weight_block
 from mario_ai.models.pixel import SHAPES
 from mario_ai.training.evolution import BERRY_REWARD, COIN_REWARD, GOAL_BONUS, leaders
@@ -52,6 +53,7 @@ class Studio:
         self.lines = deque(maxlen=30)
         self.worker = None
         self.stop_file = None
+        self.lab = Service(self)
 
     def experiments(self):
         results = {}
@@ -88,7 +90,11 @@ class Studio:
             return {
                 "series": list(self.experiments()),
                 "roms": self.inputs((".smc", ".sfc")),
-                "states": self.inputs(STATES),
+                "states": [
+                    p
+                    for p in self.inputs(STATES)
+                    if split(p) not in ("test", "validation")
+                ],
                 "job": dict(self.job) if self.job else None,
                 "lines": list(self.lines),
                 "shapes": SHAPES,
@@ -261,7 +267,7 @@ class Studio:
                 Path(x).parent == Path("levels") for x in states
             ):
                 cmd.extend(["--levels", str(self.game / "levels")])
-            elif state in states:
+            elif state in states and split(state) not in ("test", "validation"):
                 cmd.extend(["--state", str(self.game / state)])
             else:
                 raise ValueError("Выберите сохранение уровня Snes9x.")
@@ -284,7 +290,7 @@ class Studio:
 
     def launch(self, task, params):
         with self.lock:
-            if self.busy():
+            if self.busy() or self.lab.job.get("running"):
                 raise ValueError("Дождитесь окончания текущей операции.")
             cmd = self.command(task, params)
             temp = TemporaryDirectory()
@@ -341,6 +347,8 @@ class Studio:
 
     def stop(self):
         with self.lock:
+            if self.lab.job.get("running"):
+                self.lab.post("stop", {})
             if self.busy() and self.job["task"] == "train":
                 self.stop_file.touch()
                 self.job["stopping"] = True

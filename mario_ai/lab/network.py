@@ -3,9 +3,11 @@
 import json
 import math
 from copy import deepcopy
-from zipfile import ZipFile, BadZipFile
+from zipfile import BadZipFile, ZipFile
+
 import cv2
 import numpy as np
+
 from mario_ai.models.pixel import BUTTONS, PixelCNN
 
 KEYS = ("right", "y", "b", "left", "up", "down", "a", "x", "l", "r")

@@ -129,6 +129,13 @@ def training_inputs(args, saved):
     else:
         states = [training_state(args.state, saved)]
         config["state_sha256"] = digest(states[0])
+    if not args.best_only:
+        for section in ("test", "validation"):
+            reserved = (ROOT / "game" / section).resolve()
+            if any(path.resolve().is_relative_to(reserved) for path in states):
+                raise ValueError(
+                    "Тестовые и проверочные старты нельзя использовать для обучения."
+                )
     initial = leader_weights(args.from_training) if args.from_training else args.weights
     if initial:
         config["init_sha256"] = digest(initial)

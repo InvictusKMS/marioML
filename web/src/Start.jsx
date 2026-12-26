@@ -197,7 +197,7 @@ export function Setup({ cat, series, data, resume, submit, cancel, busy }) {
   while (cat.series.includes(defaultName)) defaultName = "training-" + ++index;
   const config = data?.config;
   const count = data?.rows.length || 0;
-  const target = resume ? Math.max(count + 500, 1000) : 1000;
+  const target = resume ? 500 : 1000;
   async function send(e) {
     e.preventDefault();
     const args = Object.fromEntries(new FormData(e.target));
@@ -205,6 +205,7 @@ export function Setup({ cat, series, data, resume, submit, cancel, busy }) {
     try {
       await submit("train", {
         ...args,
+        epochs: Number(args.epochs) + (resume ? count : 0),
         series: resume ? series : args.series.trim(),
         new: !resume,
         defer: !!args.defer,
@@ -298,9 +299,9 @@ export function Setup({ cat, series, data, resume, submit, cancel, busy }) {
       <div className="fields">
         <Num
           name="epochs"
-          label="Всего эпох"
+          label="Эпох за запуск"
           value={target}
-          min={count * (resume ? 1 : 0) + 1}
+          min={1}
         />
         {!resume && <Num name="limit" label="Лимит забега, с" value={30} />}
       </div>

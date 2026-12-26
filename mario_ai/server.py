@@ -3,6 +3,7 @@
 import json
 import mimetypes
 import re
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -97,19 +98,31 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 return self.send_json({"error": "Запрос не из панели."}, 403)
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 8192:
+            limit = (
+                28_000_000
+                if url.path == "/api/lab/model"
+                else (512000 if url.path.startswith("/api/lab/") else 8192)
+            )
+            if not 0 < size <= limit:
                 raise ValueError("Неверный размер запроса.")
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict) or not url.path.startswith("/api/"):
                 raise ValueError("Неверный запрос.")
             action = url.path[5:]
+            if action.startswith("lab/"):
+                return self.send_json(studio.lab.post(action[4:], body))
             result = studio.stop() if action == "stop" else studio.launch(action, body)
             return self.send_json(result)
         if url.path in ("/", "/report.html"):
             return self.stream(TEMPLATE)
         if not url.path.startswith("/api/"):
             return self.send_json({"error": "Страница не найдена."}, 404)
-        result = studio.get(url.path, dict(parse_qsl(url.query, max_num_fields=16)))
+        query = dict(parse_qsl(url.query, max_num_fields=16))
+        result = (
+            studio.lab.get(url.path[9:], query)
+            if url.path.startswith("/api/lab/")
+            else studio.get(url.path, query)
+        )
         if isinstance(result, Path):
             return self.stream(result)
         self.send_json(result)
@@ -126,6 +139,10 @@ class Handler(BaseHTTPRequestHandler):
             OSError,
             RuntimeError,
             cv2.error,
+            ArithmeticError,
+            AttributeError,
+            IndexError,
+            sqlite3.Error,
         ) as exc:
             self.send_json({"error": str(exc)}, 400)
 
