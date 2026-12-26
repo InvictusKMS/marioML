@@ -1,3 +1,4 @@
+import { Lab } from "./Lab";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -158,6 +159,7 @@ function App() {
       <header>
         <div className="wrap top">
           <Logo />
+          {!offline && <a href="/">Лаборатория</a>}
           {ready && (
             <nav>
               {tabs.map(([label, Icon], i) => (
@@ -364,4 +366,10 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  offline || new URLSearchParams(location.search).has("legacy") ? (
+    <App />
+  ) : (
+    <Lab Logo={Logo} />
+  ),
+);

@@ -69,6 +69,8 @@ class Service:
             return s.history(key, integer(int(q.get("after", 0)), 0, 2**53))
         if route == "download":
             return s.file(s.get("model", key)["weights"])
+        if route == "media":
+            return {"ready": s.file(s.run(key)["id"], ".mp4").is_file()}
         if route == "frames":
             return frames(s, s.run(key), int(q["start"]), int(q.get("count", 1)))
         if route in ("movie", "recording"):

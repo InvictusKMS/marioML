@@ -297,12 +297,7 @@ export function Setup({ cat, series, data, resume, submit, cancel, busy }) {
         </>
       )}
       <div className="fields">
-        <Num
-          name="epochs"
-          label="Эпох за запуск"
-          value={target}
-          min={1}
-        />
+        <Num name="epochs" label="Эпох за запуск" value={target} min={1} />
         {!resume && <Num name="limit" label="Лимит забега, с" value={30} />}
       </div>
       {!resume && (

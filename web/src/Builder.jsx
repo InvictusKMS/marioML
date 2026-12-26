@@ -33,6 +33,7 @@ export function Field({
   ...rest
 }) {
   const props = {
+    "aria-label": label,
     value: value ?? "",
     onChange: (e) => onChange(e.target.value),
     ...rest,
