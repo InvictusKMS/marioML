@@ -107,3 +107,29 @@ def test_batch_and_resume(tmp_path):
         and r["split"] == "test"
         for r in store.rows(test["id"])
     )
+
+
+@pytest.mark.parametrize("color,memory", [(False, 16), (True, 0)])
+def test_seek(tmp_path, color, memory):
+    import cv2
+    from mario_ai.lab.inspect import frames, render
+
+    store, exp = setup(tmp_path)
+    m = store.model(
+        "Цвет",
+        "",
+        Network.random(
+            dict(PRESETS["Small"], color=color, memory=memory), np.random.default_rng(2)
+        ),
+    )
+    exp["models"] = [m["id"]]
+    Engine(store, exp, Fake(), LEVELS).run(1)
+    row = store.rows(exp["id"])[0]
+    seq = frames(store, row, 0, 6)
+    assert frames(store, row, 5, 1)["steps"][0] == seq["steps"][5]
+    if memory:
+        render(store, row, lambda: None)
+        v = cv2.VideoCapture(str(store.file(row["id"], ".mp4")))
+        assert v.read()[1].shape == (1080, 1920, 3)
+        assert v.get(cv2.CAP_PROP_FRAME_COUNT) == 6
+        v.release()
