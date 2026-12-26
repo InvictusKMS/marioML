@@ -15,7 +15,7 @@ from train import STATES, digest
 
 from .compare import compare, summary
 from .engine import Engine, experiment
-from .inspect import frames, render
+from .inspect import frames, packets, render
 from .network import PRESETS, Network, check, integer, plan
 from .population import GA
 from .program import validate
@@ -84,6 +84,10 @@ class Service:
             return buf.getvalue()
         if route == "media":
             return {"ready": s.file(s.run(key)["id"], ".mp4").is_file()}
+        if route == "playback":
+            return packets(
+                s, s.run(key), int(q["start"]), int(q["count"]), compact=True
+            )
         if route == "frames":
             return frames(s, s.run(key), int(q["start"]), int(q.get("count", 1)))
         if route in ("movie", "recording"):

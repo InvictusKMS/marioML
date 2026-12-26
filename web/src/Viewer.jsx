@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { usePlayback } from "./playback";
 import { api, fmt, outcomes, url } from "./api";
 import { Field, buttons, layerName } from "./Builder";
 import { options, rewards } from "./Training";
@@ -20,19 +21,24 @@ export function Cells({ data }) {
   );
 }
 const img = (s) => "data:image/png;base64," + s;
-function Player({ row, busy, act, env }) {
-  const [pos, seek] = useState(0),
-    [chunk, show] = useState(),
-    [speed, rate] = useState(1),
-    [playing, play] = useState(false),
+function Player({ row, busy, act, pinRun }) {
+  const {
+    packet: chunk,
+    pos,
+    playing,
+    error,
+    seek,
+    toggle: togglePlay,
+    rate,
+  } = usePlayback(row);
+  const step = chunk?.step;
+  const [speed, setSpeed] = useState(1),
     [gray, toggle] = useState(true),
     [err, fail] = useState(""),
     [index, pick] = useState(0),
     [limit, filter] = useState(8),
     [zoom, scale] = useState(1),
     [movie, ready] = useState(false);
-  const start = Math.floor(pos / 12) * 12,
-    step = chunk?.start === start ? chunk.steps[pos - start] : null;
   const mp4 = url("lab/movie", { id: row.id });
   useEffect(() => {
     if (!busy)
@@ -40,41 +46,17 @@ function Player({ row, busy, act, env }) {
         .then((d) => ready(d.ready))
         .catch((e) => fail(e.message));
   }, [row.id, busy]);
-  useEffect(() => {
-    let active = true;
-    fail("");
-    api("lab/frames", { id: row.id, start, count: 12 })
-      .then((v) => active && show({ ...v, start }))
-      .catch((e) => {
-        if (active) {
-          fail(e.message);
-          play(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [row.id, start]);
-  useEffect(() => {
-    if (playing && step) {
-      if (pos + 1 >= row.frames) {
-        play(false);
-        return;
-      }
-      let t = setTimeout(() => seek(pos + 1), 1000 / (30 * speed));
-      return () => clearTimeout(t);
-    }
-  }, [pos, playing, speed, step]);
   const move = (v) => {
-    play(false);
-    seek(Math.max(0, Math.min(row.frames - 1, v)));
+    pinRun(row.id);
+    seek(v);
   };
   const edges = step?.edges[index].slice(0, limit);
   return (
     <section>
       <div className="between">
         <h2>
-          Кадр {pos + 1} / {row.frames} · {fmt(pos / 30, 2)} с
+          Кадр {(chunk?.frame ?? 0) + 1} / {row.frames} ·{" "}
+          {fmt((chunk?.frame ?? 0) / 30, 2)} с
         </h2>
         <div className="tools">
           <button onClick={() => toggle(!gray)}>
@@ -95,18 +77,16 @@ function Player({ row, busy, act, env }) {
           )}
         </div>
       </div>
-      {err && <p role="alert">{err}</p>}
+      {(error || err) && <p role="alert">{error || err}</p>}
       <div className="watch">
         <div>
-          <div className="screen">
-            {step ? (
+          <div className="screen" aria-busy={!step}>
+            {step && (
               <img
                 alt="Запись игры"
                 style={{ filter: gray ? "grayscale(1)" : "none" }}
                 src={img(step.image)}
               />
-            ) : (
-              <small>Чтение кадров…</small>
             )}
           </div>
           <input
@@ -122,8 +102,8 @@ function Player({ row, busy, act, env }) {
             <button
               className="primary"
               onClick={() => {
-                if (pos === row.frames - 1) seek(0);
-                play(!playing);
+                pinRun(row.id);
+                togglePlay();
               }}
             >
               {playing ? "Пауза" : "Смотреть"}
@@ -132,7 +112,10 @@ function Player({ row, busy, act, env }) {
             <select
               aria-label="Скорость"
               value={speed}
-              onChange={(e) => rate(+e.target.value)}
+              onChange={(e) => {
+                setSpeed(+e.target.value);
+                rate(+e.target.value);
+              }}
             >
               {[0.25, 0.5, 1, 1.5, 2].map((k) => (
                 <option key={k} value={k}>

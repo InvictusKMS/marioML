@@ -3,8 +3,8 @@
 import base64
 import zlib
 from collections import deque
-from tempfile import TemporaryDirectory
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import cv2
 import numpy as np
@@ -73,11 +73,16 @@ def replay(store, row, start, stop):
         video.release()
 
 
+# Adjacent scanlines often repeat. Avoid trying five lossless filters on
+# every scanline on OpenCV versions which expose the PNG filter option.
+PNG_OPTIONS = [cv2.IMWRITE_PNG_COMPRESSION, 1]
+if hasattr(cv2, "IMWRITE_PNG_FILTER"):
+    PNG_OPTIONS.extend([cv2.IMWRITE_PNG_FILTER, cv2.IMWRITE_PNG_FILTER_UP])
+
+
 def png(rgb):
     data = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR) if rgb.ndim == 3 else rgb
-    return base64.b64encode(
-        cv2.imencode(".png", data, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1]
-    ).decode()
+    return base64.b64encode(cv2.imencode(".png", data, PNG_OPTIONS)[1]).decode()
 
 
 def tiles(maps):
@@ -121,27 +126,45 @@ def links(net, h, n):
     return result
 
 
-def frames(store, row, start, count):
-    steps = []
-    for net, rgb, stack, layers, h, scores, keys, distance in replay(
-        store, row, start, min(start + integer(count, 1, 15), row["frames"])
+def packets(store, row, start, count, *, compact=False):
+    """Keep one decoder open for the range. Only the first stack needs a prefix."""
+    end = min(start + integer(count, 1, 60 if compact else 15), row["frames"])
+
+    def encode_input(x):
+        return png(x.transpose(1, 2, 0) if len(x) > 1 else x[0])
+
+    inputs = None
+    for i, (net, rgb, stack, layers, h, scores, keys, distance) in enumerate(
+        replay(store, row, start, end), start
     ):
-        steps.append(
-            dict(
+        if inputs is None:
+            inputs = [encode_input(x) for x in stack]
+        else:
+            inputs = inputs[1:] + [encode_input(stack[-1])]
+        yield dict(
+            frame=i,
+            buttons=net.buttons,
+            bias=net.params["buttons.bias"].tolist(),
+            step=dict(
                 image=png(rgb),
-                inputs=[
-                    png(x.transpose(1, 2, 0) if len(x) > 1 else x[0]) for x in stack
-                ],
+                inputs=inputs[-1:] if compact and i > start else inputs,
                 maps={k: tiles(v) for k, v in layers.items() if v.ndim == 3},
                 hidden={k: v.tolist() for k, v in layers.items() if v.ndim == 1},
                 scores=scores.tolist(),
                 pressed=keys,
                 edges=links(net, h, 64),
                 distance=distance,
-            )
+            ),
         )
+
+
+def frames(store, row, start, count):
+    """Обычный ответ для прежних клиентов и покадровой проверки."""
+    batch = list(packets(store, row, start, count))
     return dict(
-        steps=steps, buttons=net.buttons, bias=net.params["buttons.bias"].tolist()
+        steps=[item["step"] for item in batch],
+        buttons=batch[0]["buttons"],
+        bias=batch[0]["bias"],
     )
 
 

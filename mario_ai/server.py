@@ -4,6 +4,7 @@ import json
 import mimetypes
 import re
 import sqlite3
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -15,6 +16,20 @@ from mario_ai.config import ROOT
 TEMPLATE = ROOT / "web" / "dist" / "index.html"
 
 
+REQUEST_ERRORS = (
+    ValueError,
+    KeyError,
+    TypeError,
+    OSError,
+    RuntimeError,
+    cv2.error,
+    ArithmeticError,
+    AttributeError,
+    IndexError,
+    sqlite3.Error,
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -22,7 +37,11 @@ class Handler(BaseHTTPRequestHandler):
     def headers_for(self, code, kind, length):
         self.send_response(code)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(length))
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        else:
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -40,6 +59,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(raw)
+
+    def stream_playback(self, packets):
+        """One verified decision per line. An interrupted client releases the MKV."""
+
+        def write(item):
+            raw = json.dumps(
+                item, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            )
+            self.wfile.write(raw.encode() + b"\n")
+
+        with closing(packets):
+            first = next(packets)  # Validate the range before sending success headers.
+            self.headers_for(200, "application/x-ndjson; charset=utf-8", None)
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            try:
+                write(first)
+                for packet in packets:
+                    write(packet)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except REQUEST_ERRORS as exc:
+                # HTTP status is already committed. Preserve the last good frame.
+                write({"error": str(exc)})
 
     def stream(self, path):
         if not path.is_file():
@@ -123,6 +167,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/lab/")
             else studio.get(url.path, query)
         )
+        if url.path == "/api/lab/playback":
+            return self.stream_playback(result)
         if isinstance(result, bytes):
             self.headers_for(200, "application/octet-stream", len(result))
             self.send_header(
@@ -141,18 +187,7 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_request()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
-        except (
-            ValueError,
-            KeyError,
-            TypeError,
-            OSError,
-            RuntimeError,
-            cv2.error,
-            ArithmeticError,
-            AttributeError,
-            IndexError,
-            sqlite3.Error,
-        ) as exc:
+        except REQUEST_ERRORS as exc:
             self.send_json({"error": str(exc)}, 400)
 
     do_HEAD = do_GET

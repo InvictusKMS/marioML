@@ -19,10 +19,16 @@ export async function api(route, query = {}, body, signal) {
   if (!response.ok) throw new Error(data.error);
   return data;
 }
-export const fmt = (n, d = 1) =>
-  n == null
-    ? "—"
-    : Number(n).toLocaleString("ru-RU", { maximumFractionDigits: d });
+const formats = new Map();
+export function fmt(n, d = 1) {
+  if (n == null) return "—";
+  if (!formats.has(d))
+    formats.set(
+      d,
+      new Intl.NumberFormat("ru-RU", { maximumFractionDigits: d }),
+    );
+  return formats.get(d).format(Number(n));
+}
 export const labels = { left: "Влево", right: "Вправо", y: "Бег", b: "Прыжок" };
 export const outcomes = {
   goal: "Финиш",

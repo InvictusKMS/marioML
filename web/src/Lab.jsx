@@ -507,6 +507,7 @@ export function Lab({ Logo }) {
     act,
     open,
     run,
+    pinRun: setRun,
   };
   const requires = ["Эксперименты", "Забеги", "Аналитика", "Веса"].includes(
     page,
