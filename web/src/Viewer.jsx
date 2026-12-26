@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { usePlayback } from "./playback";
+import { DecisionNetwork } from "./Network";
 import { api, fmt, outcomes, url } from "./api";
 import { Field, buttons, layerName } from "./Builder";
 import { options, rewards } from "./Training";
@@ -38,7 +39,8 @@ function Player({ row, busy, act, pinRun }) {
     [index, pick] = useState(0),
     [limit, filter] = useState(8),
     [zoom, scale] = useState(1),
-    [movie, ready] = useState(false);
+    [movie, ready] = useState(false),
+    [inspect, expand] = useState(false);
   const mp4 = url("lab/movie", { id: row.id });
   useEffect(() => {
     if (!busy)
@@ -52,7 +54,7 @@ function Player({ row, busy, act, pinRun }) {
   };
   const edges = step?.edges[index].slice(0, limit);
   return (
-    <section>
+    <section className="player">
       <div className="between">
         <h2>
           Кадр {(chunk?.frame ?? 0) + 1} / {row.frames} ·{" "}
@@ -125,64 +127,16 @@ function Player({ row, busy, act, pinRun }) {
             </select>
             <small>{fmt(step?.distance)} пкс</small>
           </div>
-          {step && (
-            <>
-              <h3>Вход сети</h3>
-              <div className="inputs">
-                {step.inputs.map((v, i) => (
-                  <img key={i} alt={"Вход " + (i + 1)} src={img(v)} />
-                ))}
-              </div>
-              <div className="formline">
-                <Field
-                  label="Масштаб карт"
-                  value={zoom}
-                  onChange={(v) => scale(+v)}
-                  options={{ 1: "100 %", 2: "200 %", 3: "300 %" }}
-                />
-              </div>
-              {Object.entries(step.maps).map(([k, m]) => (
-                <div key={k} className="scroll">
-                  <small>
-                    {layerName(k)} · {m.count} карт · {fmt(m.low, 3)} …{" "}
-                    {fmt(m.high, 3)}
-                  </small>
-                  <img
-                    style={{ width: zoom * 100 + "%" }}
-                    src={img(m.image)}
-                    alt={layerName(k)}
-                  />
-                </div>
-              ))}
-            </>
-          )}
         </div>
-        <div>
-          {step && (
-            <>
-              <h3>Действия · нажаты тёмные кнопки</h3>
-              <div className="tools">
-                {chunk.buttons.map((key, j) => (
-                  <button
-                    key={key}
-                    className={
-                      (step.pressed.includes(key) ? "down " : "") +
-                      (j === index ? "activeKey" : "")
-                    }
-                    onClick={() => pick(j)}
-                  >
-                    {buttons[key]} · {fmt(step.scores[j] * 100)}%
-                  </button>
-                ))}
-              </div>
-              {Object.entries(step.hidden).map(([k, data]) => (
-                <div key={k}>
-                  <h3>
-                    {layerName(k)} · {data.length}
-                  </h3>
-                  <Cells data={data} />
-                </div>
-              ))}
+        {step && (
+          <DecisionNetwork packet={chunk} selected={index} pick={pick} />
+        )}
+      </div>
+      <details onToggle={(e) => expand(e.currentTarget.open)}>
+        <summary>Вклад в решение и карты признаков</summary>
+        {inspect && step && (
+          <div className="pair">
+            <div>
               <div className="between">
                 <h3>Вклад в решение · {buttons[chunk.buttons[index]]}</h3>
                 <Field
@@ -192,35 +146,6 @@ function Player({ row, busy, act, pinRun }) {
                   onChange={(v) => filter(+v)}
                 />
               </div>
-              <svg viewBox="0 0 400 140" className="edges">
-                {edges.map(([id, v, w, c], j) => {
-                  let x = 12 + (376 * (j + 0.5)) / edges.length;
-                  return (
-                    <g key={id}>
-                      <title>
-                        № {id + 1} · {fmt(c, 6)}
-                      </title>
-                      <line
-                        x1={x}
-                        x2={200}
-                        y1={24}
-                        y2={112}
-                        stroke={c > 0 ? "#10856c" : "#d65b34"}
-                        strokeWidth={
-                          0.5 + (3 * Math.abs(c)) / (Math.abs(edges[0][3]) || 1)
-                        }
-                      />
-                      <circle
-                        cx={x}
-                        cy={24}
-                        r={Math.min(6, 140 / edges.length)}
-                        fill="#3c485a"
-                      />
-                    </g>
-                  );
-                })}
-                <circle cx={200} cy={112} r={9} fill="#202b37" />
-              </svg>
               <p>
                 Смещение {fmt(chunk.bias[index], 5)}. Вклад равен активации,
                 умноженной на вес до сигмоиды.
@@ -247,10 +172,40 @@ function Player({ row, busy, act, pinRun }) {
                   </tbody>
                 </table>
               </div>
-            </>
-          )}
-        </div>
-      </div>
+            </div>
+            <div>
+              <p>
+                Слева показаны позиции входного стека и номера кадров. В начале
+                забега первый кадр повторяется. Каждый узел свёртки показывает
+                среднее по карте. Для скрытых слоёв показаны до четырёх
+                сильнейших входящих связей по сумме модулей весов, для выходов —
+                вклады до сигмоиды. Нажмите кнопку на схеме для разбора.
+              </p>
+              <div className="formline">
+                <Field
+                  label="Масштаб карт"
+                  value={zoom}
+                  onChange={(v) => scale(+v)}
+                  options={{ 1: "100 %", 2: "200 %", 3: "300 %" }}
+                />
+              </div>
+              {Object.entries(step.maps).map(([k, m]) => (
+                <div key={k} className="scroll">
+                  <small>
+                    {layerName(k)} · {m.count} карт · {fmt(m.low, 3)} …{" "}
+                    {fmt(m.high, 3)}
+                  </small>
+                  <img
+                    style={{ width: zoom * 100 + "%" }}
+                    src={img(m.image)}
+                    alt={layerName(k)}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </details>
       {movie && (
         <details>
           <summary>Цветной повтор Full HD</summary>
@@ -308,7 +263,13 @@ function Tree({ rows, row, open }) {
 }
 export function Runs(props) {
   const { rows, run, open, act, exp, env } = props;
-  const [filter, set] = useState({ epoch: "", start: "", split: "", slot: "" }),
+  const [filter, set] = useState({
+      epoch: "",
+      start: "",
+      split: "",
+      slot: "",
+      recorded: "",
+    }),
     [page, to] = useState(0);
   const selected = rows
     .filter((r) =>
@@ -317,7 +278,10 @@ export function Runs(props) {
       ),
     )
     .reverse();
-  const row = selected.find((x) => x.id === run) || selected[0];
+  const row =
+    selected.find((x) => x.id === run) ||
+    selected.find((r) => r.recorded) ||
+    selected[0];
   const pick = (k, label, opts) => (
     <Field
       label={label}
@@ -331,21 +295,68 @@ export function Runs(props) {
   );
   return (
     <div className="stack">
+      {row && (
+        <>
+          <section className="runSummary">
+            <div className="between">
+              <h2>
+                Эпоха {row.epoch} · {row.start} · оценка {fmt(row.fitness, 3)}
+              </h2>
+              {row.split === "train" && (
+                <button
+                  onClick={() =>
+                    act("model", {
+                      name: exp.name.slice(0, 70) + " · эпоха " + row.epoch,
+                      run: row.id,
+                    })
+                  }
+                >
+                  Сохранить модель
+                </button>
+              )}
+            </div>
+            <details>
+              <summary>Награды и родословная</summary>
+              <Figures
+                values={Object.fromEntries(
+                  Object.entries(row.rewards).map(([k, v]) => [
+                    rewards[k] + " × " + fmt(row.counts[k], 2),
+                    v,
+                  ]),
+                )}
+              />
+              {!exp.test && <Tree row={row} rows={rows} open={open} />}
+            </details>
+          </section>
+          {row.recorded ? (
+            <Player key={row.id} row={row} {...props} />
+          ) : (
+            <p>Эта попытка проходила без записи.</p>
+          )}
+        </>
+      )}
       <section>
         <div className="between">
           <h2>Журнал · {selected.length}</h2>
           <Exports rows={selected} />
         </div>
-        <div className="formline">
-          {pick("epoch", "Эпоха")}
-          {pick("slot", "№ модели")}
-          {pick(
-            "start",
-            "Старт",
-            options([...new Set(rows.map((r) => r.start))]),
-          )}
-          {pick("split", "Выборка", splits)}
-        </div>
+        <details>
+          <summary>Фильтры</summary>
+          <div className="formline">
+            {pick("epoch", "Эпоха")}
+            {pick("slot", "№ модели")}
+            {pick(
+              "start",
+              "Старт",
+              options([...new Set(rows.map((r) => r.start))]),
+            )}
+            {pick("split", "Выборка", splits)}
+            {pick("recorded", "Запись", {
+              true: "С видео",
+              false: "Без видео",
+            })}
+          </div>
+        </details>
         <div className="scroll">
           <table>
             <thead>
@@ -359,6 +370,7 @@ export function Runs(props) {
                   "Итог",
                   "Путь",
                   "Оценка",
+                  "Видео",
                 ].map((k) => (
                   <th key={k}>{k}</th>
                 ))}
@@ -383,6 +395,7 @@ export function Runs(props) {
                   <td>{outcomes[r.reason]}</td>
                   <td>{r.counts.pixel}</td>
                   <td>{fmt(r.fitness)}</td>
+                  <td>{r.recorded ? "Есть" : "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -401,43 +414,6 @@ export function Runs(props) {
           </button>
         </div>
       </section>
-      {row && (
-        <>
-          <section>
-            <div className="between">
-              <h2>
-                Эпоха {row.epoch} · {row.start} · оценка {fmt(row.fitness, 3)}
-              </h2>
-              {row.split === "train" && (
-                <button
-                  onClick={() =>
-                    act("model", {
-                      name: exp.name.slice(0, 70) + " · эпоха " + row.epoch,
-                      run: row.id,
-                    })
-                  }
-                >
-                  Сохранить в «Мои модели»
-                </button>
-              )}
-            </div>
-            <Figures
-              values={Object.fromEntries(
-                Object.entries(row.rewards).map(([k, v]) => [
-                  rewards[k] + " × " + fmt(row.counts[k], 2),
-                  v,
-                ]),
-              )}
-            />
-            {!exp.test && <Tree row={row} rows={rows} open={open} />}
-          </section>
-          {row.recorded ? (
-            <Player key={row.id} row={row} {...props} />
-          ) : (
-            <p>Эта попытка проходила без записи.</p>
-          )}
-        </>
-      )}
     </div>
   );
 }

@@ -96,21 +96,20 @@ export function Storage({ cfg, setCfg }) {
       <div className="formline">
         {f("record", "Записи обучения", {
           all: "Все забеги",
-          first: "Первая модель поколения",
+          milestones: "Только эпохи 1, 101, 201…",
+          first: "Первая модель поколения и каждая сотая с 1-й",
           off: "Без видео",
         })}
         {f("checkpoint", "Добавлять лидера в библиотеку каждые N поколений")}
       </div>
       <p>
-        Для перемотки любого забега оставьте все записи. Проверки записываются
-        всегда. Веса каждого кандидата, журнал и лидеры поколений сохраняются
-        независимо от частоты пополнения библиотеки. Старые файлы остаются на
-        диске.
+        Для сравнения эпох достаточно записей с шагом 100. Режим «Без видео»
+        отключает и их. Проверочные и тестовые забеги записываются всегда.
       </p>
     </section>
   );
 }
-function Stage({ stage, change, index, env, remove, duplicate }) {
+function Stage({ stage, change, index, env, remove, duplicate, single }) {
   const f = fields(stage, change),
     r = fields(stage.rewards, (rewards) => change({ ...stage, rewards }));
   return (
@@ -127,13 +126,17 @@ function Stage({ stage, change, index, env, remove, duplicate }) {
         {f("generations", "Максимум поколений")}
         {f("limit", "Лимит забега, с")}
       </div>
-      <h3>Стартовые сохранения</h3>
-      <Checks
-        items={env.train}
-        values={stage.levels}
-        change={(levels) => change({ ...stage, levels })}
-        empty="Добавьте состояния .000–.009 в game/train или game/levels."
-      />
+      {!single && (
+        <>
+          <h3>Стартовые сохранения</h3>
+          <Checks
+            items={env.train}
+            values={stage.levels}
+            change={(levels) => change({ ...stage, levels })}
+            empty="Добавьте состояния .000–.009 в game/train или game/levels."
+          />
+        </>
+      )}
       <div className="formline">
         {f("criterion", "Условие успеха", {
           pixel: "Дистанция",
@@ -171,7 +174,6 @@ export function Training({
   act,
   go,
   busy,
-  page,
   launch,
 }) {
   const [name, setName] = useState(
@@ -179,6 +181,11 @@ export function Training({
     ),
     [program, select] = useState(""),
     [title, setTitle] = useState("Моя программа");
+  const [saved, setSaved] = useState("");
+  const preference = JSON.stringify({
+    record: cfg.record,
+    checkpoint: cfg.checkpoint,
+  });
   const n = population(cfg.ga),
     f = fields(cfg, setCfg),
     g = fields(cfg.ga, (ga) => setCfg({ ...cfg, ga }));
@@ -189,56 +196,8 @@ export function Training({
     act("program", { cfg, name: title, id }, (x) => select(x.id));
   return (
     <div className="stack">
-      {page === "Программы обучения" && (
-        <section>
-          <h2>Последовательность этапов</h2>
-          <p>
-            Для каждого этапа выберите сохранения, критерий и награды. При
-            переходе лучшие сети сохранят свои веса.
-          </p>
-          <div className="pipeline">
-            {cfg.stages.map((s, i) => (
-              <div key={i}>
-                <b>
-                  {i + 1} · {s.name}
-                </b>
-                <small>
-                  Карт {s.levels.length} · до {s.generations} поколений ·{" "}
-                  {s.percent}% успеха
-                </small>
-              </div>
-            ))}
-          </div>
-          <button
-            onClick={() => {
-              stages(
-                [
-                  ["Движение", "pixel", 300],
-                  ["Прыжки через пропасти", "pixel", 800],
-                  ["Сбор монет", "coin", 3],
-                  ["Посадка на Йоши", "mount", 1],
-                  ["Ягоды", "berry", 1],
-                  ["Прохождение уровня", "goal", 1],
-                  ["Несколько карт", "goal", 1],
-                ].map(([name, criterion, target]) => ({
-                  ...defaults(env).stages[0],
-                  name,
-                  criterion,
-                  target,
-                  levels: [],
-                })),
-              );
-            }}
-          >
-            Загрузить пример из семи этапов
-          </button>
-        </section>
-      )}
       <section>
-        <div className="between">
-          <h2>Популяционная эволюция</h2>
-          <a href="?legacy">Legacy Evolution</a>
-        </div>
+        <h2>Параметры запуска</h2>
         <div className="formline">
           <Field
             label="Стартовая модель"
@@ -249,143 +208,216 @@ export function Training({
             }}
             onChange={setModel}
           />
-          <button onClick={() => go("Мои модели")}>Мои модели</button>
-          {f("rom", "Файл игры", { "": "Выберите игру", ...options(env.roms) })}
-          {f("seed", "Начальное число")}
-          {f("stall", "Простой, с")}
-        </div>
-        <div className="formline">
-          <Field
-            label="Загрузить программу"
-            value={program}
-            options={{ "": "Текущие настройки", ...options(env.programs) }}
-            onChange={(id) => {
-              select(id);
-              const p = env.programs.find((v) => v.id === id);
-              if (p) {
-                setCfg(p.cfg);
-                setTitle(p.name);
-              }
-            }}
-          />
-          <Field
-            label="Название программы"
-            type="text"
-            value={title}
-            onChange={setTitle}
-          />
-          <button onClick={() => save(null)}>Сохранить копию</button>
-          {program && <button onClick={() => save(program)}>Обновить</button>}
-        </div>
-      </section>
-      <section>
-        <h2>Популяция · {fmt(n)} моделей</h2>
-        <div className="gridfields">
-          {Object.entries(genetic)
-            .slice(0, 6)
-            .map(([k, l]) => g(k, l))}
-        </div>
-        <details>
-          <summary>Отбор и адаптация мутаций</summary>
-          <div className="gridfields">
-            {g("mode", "Скрещивание", {
-              mixed: "Чередовать",
-              weight: "По весам",
-              neuron: "По нейронам",
-            })}
-            {Object.entries(genetic)
-              .slice(6)
-              .map(([k, l]) => g(k, l))}
-          </div>
-        </details>
-        <p>
-          Размер поколения равен сумме первых пяти групп. В первой популяции
-          одна выбранная модель, остальные создаются по начальному числу.
-          Родители выбираются со второго поколения.
-        </p>
-      </section>
-      {cfg.stages.map((s, i) => (
-        <Stage
-          key={i}
-          index={i}
-          env={env}
-          stage={s}
-          change={(v) => stages(cfg.stages.map((x, j) => (i === j ? v : x)))}
-          remove={
-            cfg.stages.length > 1
-              ? () => stages(cfg.stages.filter((x, j) => i !== j))
-              : null
-          }
-          duplicate={() => stages([...cfg.stages, s])}
-        />
-      ))}
-      <div className="tools">
-        <button
-          onClick={() => stages([...cfg.stages, defaults(env).stages[0]])}
-        >
-          ＋ Добавить этап
-        </button>
-        <p>
-          Переход при достижении доли успешных попыток или лимита поколений.
-        </p>
-      </div>
-      <section>
-        <h2>Повторение и проверка</h2>
-        <div className="formline">
-          {f("repeat", "Повтор предыдущих этапов каждые N поколений")}
-          {f("validate", "Проверка каждые N поколений")}
-        </div>
-        <p>
-          Ноль отключает соответствующую операцию. Валидация лидера не влияет на
-          выбор родителей.
-        </p>
-        <Checks
-          items={env.validation}
-          values={cfg.validation}
-          change={(validation) => setCfg({ ...cfg, validation })}
-          empty="Нет состояний в game/validation."
-        />
-      </section>
-      <Storage cfg={cfg} setCfg={setCfg} />
-      <section>
-        <h2>Новый эксперимент</h2>
-        <p>
-          Размер партии — {fmt(batch)} эпох. Это {Math.floor(batch / n) || 0}{" "}
-          полных поколений и {batch % n || 0} дополнительных моделей, если
-          программа не завершится раньше.
-        </p>
-        <div className="formline">
           <Field
             label="Название эксперимента"
             type="text"
             value={name}
             onChange={setName}
           />
+          {f("rom", "Файл игры", { "": "Выберите игру", ...options(env.roms) })}
           <Field
             label="Эпох за запуск"
             value={batch}
             onChange={setBatch}
             min={1}
+            step={1}
           />
-          <button onClick={() => setBatch(n)}>Одно поколение</button>
-          <button
-            className="primary"
-            disabled={busy || !model || !cfg.rom}
-            onClick={() =>
-              launch("train", { cfg, batch, name, models: [model] })
-            }
-          >
-            Запустить обучение
-          </button>
         </div>
-        <p>
-          Одна эпоха — одна модель на всех стартах этапа. Партия может
-          закончиться посреди поколения. Для добавления эпох к существующей
-          серии откройте «Эксперименты».
-        </p>
-        {(!model || !cfg.rom) && (
-          <p className="accent">Выберите модель и игру в начале страницы.</p>
+        {cfg.stages.length === 1 ? (
+          <>
+            <h3>Стартовые сохранения</h3>
+            <Checks
+              items={env.train}
+              values={cfg.stages[0].levels}
+              change={(levels) => stages([{ ...cfg.stages[0], levels }])}
+              empty="Скопируйте слоты Snes9x .000–.009 в game/train и обновите страницу."
+            />
+          </>
+        ) : (
+          <p>
+            {cfg.stages.length} этапов ·{" "}
+            {cfg.stages.map((s) => s.name).join(" → ")}
+          </p>
         )}
+        {!model && (
+          <button onClick={() => go("Модели")}>
+            Выбрать или создать модель
+          </button>
+        )}
+        {!cfg.rom && (
+          <p>Добавьте свою игру .sfc или .smc в game и обновите страницу.</p>
+        )}
+        <details>
+          <summary>Программа, награды и дополнительные настройки</summary>
+          <div className="stack">
+            <section>
+              <h2>Программа обучения</h2>
+              <div className="formline">
+                <Field
+                  label="Загрузить программу"
+                  value={program}
+                  options={{
+                    "": "Текущие настройки",
+                    ...options(env.programs),
+                  }}
+                  onChange={(id) => {
+                    select(id);
+                    const p = env.programs.find((v) => v.id === id);
+                    if (p) {
+                      setCfg(p.cfg);
+                      setTitle(p.name);
+                    }
+                  }}
+                />
+                <Field
+                  label="Название программы"
+                  type="text"
+                  value={title}
+                  onChange={setTitle}
+                />
+                <button onClick={() => save(null)}>Сохранить копию</button>
+                {program && (
+                  <button onClick={() => save(program)}>Обновить</button>
+                )}
+              </div>
+              <button
+                onClick={() => {
+                  stages(
+                    [
+                      ["Движение", "pixel", 300],
+                      ["Прыжки через пропасти", "pixel", 800],
+                      ["Сбор монет", "coin", 3],
+                      ["Посадка на Йоши", "mount", 1],
+                      ["Ягоды", "berry", 1],
+                      ["Прохождение уровня", "goal", 1],
+                      ["Несколько карт", "goal", 1],
+                    ].map(([name, criterion, target]) => ({
+                      ...defaults(env).stages[0],
+                      name,
+                      criterion,
+                      target,
+                      levels: [],
+                    })),
+                  );
+                }}
+              >
+                Загрузить пример из семи этапов
+              </button>
+
+              <div className="formline">
+                {f("seed", "Начальное число")}
+                {f("stall", "Простой, с")}
+              </div>
+            </section>
+            <section>
+              <h2>Популяция · {fmt(n)} моделей</h2>
+              <div className="gridfields">
+                {Object.entries(genetic)
+                  .slice(0, 6)
+                  .map(([k, l]) => g(k, l))}
+              </div>
+              <details>
+                <summary>Отбор и адаптация мутаций</summary>
+                <div className="gridfields">
+                  {g("mode", "Скрещивание", {
+                    mixed: "Чередовать",
+                    weight: "По весам",
+                    neuron: "По нейронам",
+                  })}
+                  {Object.entries(genetic)
+                    .slice(6)
+                    .map(([k, l]) => g(k, l))}
+                </div>
+              </details>
+              <p>
+                Размер поколения равен сумме первых пяти групп. В первой
+                популяции одна выбранная модель, остальные создаются по
+                начальному числу. Родители выбираются со второго поколения.
+              </p>
+            </section>
+            {cfg.stages.map((s, i) => (
+              <Stage
+                key={i}
+                index={i}
+                single={cfg.stages.length === 1}
+                env={env}
+                stage={s}
+                change={(v) =>
+                  stages(cfg.stages.map((x, j) => (i === j ? v : x)))
+                }
+                remove={
+                  cfg.stages.length > 1
+                    ? () => stages(cfg.stages.filter((x, j) => i !== j))
+                    : null
+                }
+                duplicate={() => stages([...cfg.stages, s])}
+              />
+            ))}
+            <div className="tools">
+              <button
+                onClick={() => stages([...cfg.stages, defaults(env).stages[0]])}
+              >
+                ＋ Добавить этап
+              </button>
+              <p>
+                Переход при достижении доли успешных попыток или лимита
+                поколений.
+              </p>
+            </div>
+            <section>
+              <h2>Повторение и проверка</h2>
+              <div className="formline">
+                {f("repeat", "Повтор предыдущих этапов каждые N поколений")}
+                {f("validate", "Проверка каждые N поколений")}
+              </div>
+              <p>
+                Ноль отключает соответствующую операцию. Валидация лидера не
+                влияет на выбор родителей.
+              </p>
+              <Checks
+                items={env.validation}
+                values={cfg.validation}
+                change={(validation) => setCfg({ ...cfg, validation })}
+                empty="Нет состояний в game/validation."
+              />
+            </section>
+            <Storage cfg={cfg} setCfg={setCfg} />
+            <button
+              onClick={() => {
+                localStorage.setItem("lab-storage", preference);
+                setSaved(preference);
+              }}
+            >
+              {saved === preference
+                ? "Настройки хранения сохранены"
+                : "Запомнить настройки хранения"}
+            </button>
+          </div>
+        </details>
+        <div className="between">
+          <small>
+            В поколении {fmt(n)} моделей · одна эпоха на модель · до{" "}
+            {cfg.stages[0].limit} с на старт
+          </small>
+          <div className="tools">
+            <button onClick={() => setBatch(n)}>Одно поколение</button>
+            <button
+              className="primary"
+              disabled={
+                busy ||
+                !model ||
+                !cfg.rom ||
+                !batch ||
+                cfg.stages.some((s) => !s.levels.length)
+              }
+              onClick={() =>
+                launch("train", { cfg, batch, name, models: [model] })
+              }
+            >
+              Запустить обучение
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   );

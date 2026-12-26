@@ -67,7 +67,8 @@ def run(root):
         page.on("pageerror", lambda e: errors.append(str(e)))
         try:
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
-            page.locator(".links").get_by_text("Забеги").click()
+            page.locator(".links").get_by_text("Результаты").click()
+            page.get_by_role("button", name="Забеги", exact=True).click()
             page.wait_for_selector(".screen img")
             page.locator(".watch button.primary").scroll_into_view_if_needed()
             page.evaluate("""() => {

@@ -1,54 +1,70 @@
 .lab {
-  display: grid;
-  grid-template-columns: 242px minmax(0, 1fr);
   min-height: 100vh;
   background: #f5f6f8;
 }
-.lab .rail {
-  background: white;
-  border-right: 1px solid var(--line);
-  padding: 28px 15px;
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  overflow: auto;
-}
-.lab .brand {
-  padding: 0 13px 26px;
-}
-.lab .links button {
+.lab .labbar,
+.lab main {
+  margin: auto;
   width: 100%;
-  justify-content: flex-start;
-  border: 0;
-  box-shadow: none;
-  gap: 12px;
-  color: #515966;
-  padding: 11px 13px;
-  margin: 2px 0;
+  max-width: 1540px;
+  padding: 0 clamp(18px, 3.4vw, 56px);
 }
-.lab .links button.selected {
-  background: #fff0ea;
-  color: #bc3819;
-  font-weight: 660;
-}
-.lab .links button:nth-child(6),
-.lab .links button:nth-child(11) {
-  margin-top: 18px;
-}
-.lab .rail a {
-  border-top: 1px solid var(--line);
-  margin-top: 20px;
-  padding: 21px 0;
+.lab .labbar {
+  display: flex;
+  align-items: center;
+  gap: 52px;
+  height: 70px;
 }
 .lab main {
-  margin: 0 auto;
-  width: 100%;
-  max-width: 1480px;
-  padding: 32px clamp(18px, 3.4vw, 60px) 70px;
+  padding-block: 30px 24px;
 }
 .lab .topLab {
-  margin-bottom: 26px;
+  margin-bottom: 22px;
   min-height: 44px;
+}
+.lab .back {
+  gap: 3px;
+  padding: 0;
+  min-height: 22px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.lab footer {
+  margin-top: 32px;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.lab footer a {
+  color: var(--muted);
+  font-weight: 450;
+  font-size: 12px;
+}
+.lab .server {
+  white-space: nowrap;
+}
+.lab .formline > label,
+.lab .tools > label,
+.lab .checks label {
+  max-width: 100%;
+}
+.lab summary {
+  text-align: left;
+}
+.lab .gallery .tools select {
+  max-width: min(275px, 72vw);
+}
+.lab section section {
+  background: #fafbfc;
+  box-shadow: none;
+}
+.lab section.runSummary {
+  padding-block: 16px;
+  gap: 12px;
+}
+.lab .runSummary details {
+  border: 0;
+  padding: 0;
 }
 .lab .stack,
 .lab section,
@@ -84,6 +100,10 @@
   top: 16px;
   max-height: 95vh;
   overflow: auto;
+}
+.lab .watch {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 24px;
 }
 .lab .watch > div {
   display: flex;
@@ -257,13 +277,8 @@
   max-height: 430px;
   overflow: auto;
 }
-.lab .setupRow {
-  gap: 16px;
-  padding: 7px 0;
-}
 .lab .plot svg,
-.lab .deaths,
-.lab .edges {
+.lab .deaths {
   width: 100%;
   display: block;
   background: #fafbfc;
@@ -272,6 +287,7 @@
   cursor: crosshair;
 }
 .lab .plot svg {
+  position: static;
   height: 216px;
 }
 .lab .deaths circle {
@@ -323,7 +339,8 @@
   width: 21%;
   flex-grow: 1;
 }
-.lab .down {
+.lab .down,
+.lab .down:hover:not(:disabled) {
   background: #1b2633;
   color: white;
 }
@@ -363,32 +380,24 @@
   }
 }
 @media (max-width: 850px) {
-  .lab {
-    display: block;
-  }
-  .lab .rail {
+  .lab .labbar {
     height: auto;
-    position: static;
-    padding: 14px;
-  }
-  .lab .brand {
-    padding: 0 0 12px;
+    gap: 0;
+    flex-wrap: wrap;
+    padding-top: 14px;
   }
   .lab .links {
-    display: flex;
-    overflow: auto;
+    flex-basis: 100%;
+    height: 48px;
+    justify-content: space-between;
+    gap: 0;
+    order: 3;
   }
-  .lab .links button:nth-child(n) {
-    margin: 0;
-    width: auto;
+  .lab .links button {
+    gap: 5px;
   }
-  .lab .rail a {
-    position: absolute;
-    top: 20px;
-    right: 16px;
-    padding: 0;
-    margin: 0;
-    border: none;
+  .lab .server {
+    margin-bottom: 12px;
   }
   .lab h1 {
     font-size: 25px;
@@ -425,4 +434,338 @@
 }
 .lab .stack > section > .tools:only-child {
   flex-wrap: wrap;
+}
+
+/* Playback diagrams */
+.lab .watch > div {
+  gap: 10px;
+}
+.lab .watch .tools select,
+.lab .timeline select,
+.lab .gallery .tools > select {
+  width: auto;
+}
+.lab input[type="range"] {
+  padding: 0;
+  min-height: 20px;
+}
+.lab .networkScroll {
+  overflow-x: auto;
+  background: #f7f9fb;
+  border-radius: 10px;
+  padding: 6px 5px;
+}
+.lab .network {
+  position: relative;
+}
+.lab .network canvas.wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  image-rendering: auto;
+  outline: none;
+  pointer-events: none;
+}
+.lab .networkLayer > * {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.lab .layerLabel {
+  font-size: 12px;
+  font-weight: 580;
+  color: #555f70;
+  white-space: nowrap;
+}
+.lab .unit {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-weight: 620;
+  box-shadow:
+    0 0 0 1.5px white,
+    0 0 0 2px #dce4ea;
+  cursor: help;
+}
+.lab .output {
+  display: block;
+  padding: 5px 6px;
+  line-height: 1.32;
+  text-align: left;
+  width: 132px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.lab .output span {
+  display: block;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.lab .output.activeKey {
+  outline-offset: 2px;
+}
+.lab .observation {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+.lab .observation img {
+  aspect-ratio: 1;
+  border-radius: 5px;
+  box-shadow: 0 0 0 2px white;
+}
+.lab .observation small {
+  white-space: nowrap;
+  font-size: 11px;
+  color: #4e5864;
+}
+.lab .observation.narrow {
+  display: flex;
+  gap: 5px;
+}
+.lab .observation.narrow img {
+  min-height: 28px;
+}
+.lab .legend {
+  justify-content: center;
+}
+.lab .legend small {
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.lab .legend i {
+  width: 9px;
+  height: 9px;
+  background: #087c69;
+  border-radius: 50%;
+}
+.lab .legend small:nth-child(2) i {
+  background: #c7502a;
+}
+.lab .legend small:nth-child(3) i {
+  background: #172535;
+}
+.lab .legend label {
+  flex-direction: row;
+  align-items: center;
+}
+.lab .legend select {
+  width: auto;
+  min-height: 28px;
+  font-size: 12px;
+  padding: 3px 8px;
+}
+.lab .diagram {
+  align-self: center;
+}
+.lab .player .pair > div {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  align-content: start;
+}
+.lab .player .pair > div > * {
+  min-width: 0;
+}
+.lab .clipRow {
+  display: grid;
+  grid-template-columns: repeat(var(--clips), minmax(100px, 1fr));
+  gap: clamp(6px, 0.7vw, 12px);
+  max-width: 100%;
+  width: min(100%, calc(var(--clips) * 260px));
+  overflow: auto;
+  padding-block: 2px;
+}
+.lab button.clip {
+  display: block;
+  text-align: left;
+  padding: 0;
+  white-space: normal;
+  overflow: hidden;
+  color: var(--ink);
+  border-radius: 10px;
+}
+.lab .clip:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #fffcfa;
+}
+.lab .clipTitle,
+.lab .clipFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  padding: 9px 8px;
+  gap: 4px;
+}
+.lab .clipTitle b,
+.lab .clipFoot small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lab .clipTitle svg {
+  color: #7f8894;
+  flex-shrink: 0;
+}
+.lab .clipFoot {
+  font-size: 11px;
+}
+.lab .clipFoot span {
+  white-space: nowrap;
+}
+.lab .clipFoot small {
+  font-size: 11px;
+}
+.lab .clip .mini {
+  aspect-ratio: 320/208;
+  background: #f7f9fb;
+}
+.lab .clip .mini canvas {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  image-rendering: auto;
+  aspect-ratio: auto;
+  outline: 0;
+}
+.lab .clip .keys {
+  background: #f7f9fb;
+  display: flex;
+  gap: 3px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 6px;
+  color: var(--muted);
+}
+.lab .clip .keys b {
+  font-size: 11px;
+  line-height: 17px;
+  min-width: 0;
+  max-width: 22px;
+  flex: 1;
+  text-align: center;
+  color: white;
+  background: #1b2633;
+  border-radius: 4px;
+}
+.lab .clip .screen {
+  border-radius: 0;
+}
+.lab .timeline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.lab .timeline .tools {
+  gap: 4px;
+}
+.lab .timeline .tools button {
+  padding: 7px;
+}
+.lab .timeline input {
+  flex: 1 1 160px;
+}
+.lab .timeline small {
+  min-width: 114px;
+}
+.lab .timeline .primary {
+  min-width: 151px;
+}
+@media (max-width: 1100px) {
+  .lab .watch > div:first-child {
+    margin: auto;
+    width: min(100%, 650px);
+  }
+}
+@media (max-width: 850px) {
+  .lab .timeline input {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .lab .timeline {
+    gap: 8px;
+  }
+  .lab .timeline button.primary {
+    min-width: 0;
+  }
+  .lab .clipRow {
+    grid-template-columns: repeat(var(--clips), minmax(140px, 1fr));
+  }
+}
+@media (max-width: 450px) {
+  .lab .links button svg {
+    display: none;
+  }
+  .lab .links button {
+    font-size: 13px;
+  }
+  .lab .topLab select {
+    max-width: calc(100vw - 40px);
+  }
+  .lab .clipRow {
+    grid-template-columns: repeat(var(--clips), minmax(126px, 1fr));
+  }
+  .lab .timeline .tools button {
+    padding: 6px;
+  }
+  .lab section {
+    padding: 14px;
+  }
+  .lab .player .tools {
+    flex-wrap: wrap;
+  }
+  .lab .watch .tools button {
+    padding: 6px 9px;
+  }
+}
+.lab .resultsBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+.lab .gallery {
+  align-content: start;
+}
+.lab .gallery.few .clipRow {
+  width: min(100%, calc(var(--clips) * 190px));
+  justify-self: center;
+}
+@media (min-width: 1150px) {
+  .lab .resultsBody:has(.gallery.few) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    align-items: start;
+  }
+  .lab .few .timeline small {
+    min-width: 0;
+  }
+  .lab .few .timeline button,
+  .lab .few .timeline select {
+    padding-inline: 8px;
+  }
+  .lab .few .timeline input {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .lab .few .timeline {
+    gap: 7px;
+    justify-content: center;
+  }
+  .lab .few .timeline .primary {
+    min-width: 0;
+  }
+}
+.lab .tools {
+  max-width: 100%;
+}
+.lab .topLab label {
+  max-width: 100%;
 }

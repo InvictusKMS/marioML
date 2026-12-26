@@ -1,26 +1,18 @@
 import { useEffect, useState, useRef } from "react";
 import {
-  LayoutDashboard,
   Boxes,
-  Workflow,
   Play,
-  Layers,
-  FlaskConical,
-  Film,
   ChartColumn,
+  ChevronLeft,
+  Film,
   Columns2,
-  ScanLine,
-  SlidersHorizontal,
-  Settings,
-  ArrowRight,
-  CheckCircle2,
-  Circle,
+  Plus,
+  ChartSpline,
 } from "lucide-react";
 import { api, fmt } from "./api";
 import { Builder, Field, buttons } from "./Builder";
 import {
   Training,
-  Storage,
   Test,
   defaults,
   options,
@@ -30,25 +22,40 @@ import {
 import { Analytics, Trend, WeightHistory, Figures } from "./Analytics";
 import { Library, Compare } from "./Library";
 import { Runs, Cells } from "./Viewer";
+import { Gallery } from "./Gallery";
 import "./lab.css";
-const pages = {
-  Обзор: LayoutDashboard,
-  "Мои модели": Boxes,
-  Конструктор: Workflow,
-  Обучение: Play,
-  "Программы обучения": Layers,
-  Эксперименты: FlaskConical,
-  Забеги: Film,
-  Аналитика: ChartColumn,
-  "Сравнение моделей": Columns2,
-  Тестирование: ScanLine,
-  Веса: SlidersHorizontal,
-  Настройки: Settings,
+
+const pages = { Модели: Boxes, Обучение: Play, Результаты: ChartColumn };
+const parent = {
+  Конструктор: "Модели",
+  "Новая модель": "Модели",
+  "Новый эксперимент": "Обучение",
+  Тестирование: "Результаты",
+  Забеги: "Результаты",
+  Аналитика: "Результаты",
+  "Сравнение моделей": "Результаты",
+  Веса: "Аналитика",
 };
-function Job({ env, act }) {
+const views = {
+  Модели: Library,
+  "Новая модель": Library,
+  Конструктор: Builder,
+  Обучение: Experiments,
+  "Новый эксперимент": Training,
+  Результаты: Results,
+  Забеги: Runs,
+  Аналитика: Analytics,
+  "Сравнение моделей": Compare,
+  Тестирование: Test,
+  Веса: WeightHistory,
+};
+
+function Job({ env, act, page }) {
   const j = env.job;
-  if (!j.id && !j.movie) return null;
+  if ((!j.id && !j.movie) || (!j.running && !j.error && page !== "Обучение"))
+    return null;
   const exp = env.experiments.find((e) => e.id === j.id);
+  if (exp && page !== "Обучение" && !j.error) return null;
   return (
     <section className="job">
       <div className="between">
@@ -90,143 +97,123 @@ function Job({ env, act }) {
               j.buttons.map((k) => buttons[k]).join(" + ")}
         </p>
       )}
-      {j.running && j.memory?.length > 0 && (
-        <>
-          <small>Память GRU</small>
-          <Cells data={j.memory} />
-        </>
-      )}
       {j.error && <p role="alert">{j.error}</p>}
       <details>
         <summary>Журнал запуска</summary>
+        {j.running && j.memory?.length > 0 && (
+          <>
+            <small>Память GRU</small>
+            <Cells data={j.memory} />
+          </>
+        )}
+
         <pre>{env.lines.join("\n")}</pre>
       </details>
     </section>
   );
 }
-function Overview({ env, go, exp, rows, gens, open }) {
-  let checks = [
-    [!!env.roms.length, "Игра", "Файл .sfc или .smc в game/"],
-    [!!env.train.length, "Стартовые состояния", "Слоты Snes9x в game/train/"],
-    [!!env.models.length, "Нейросеть", "Сохранённая модель в библиотеке"],
-  ];
-  const train = rows.filter((r) => r.split === (exp?.test ? "test" : "train"));
+function Results(props) {
+  const { env, exp, go, rows, open, setChosen } = props;
+  const attempts = rows.filter(
+    (r) => r.split === (exp?.test ? "test" : "train"),
+  );
+  const best = attempts.reduce(
+    (v, r) => (!v || r.counts.pixel > v.counts.pixel ? r : v),
+    null,
+  );
+  const name = env.models.find((m) => m.id === exp?.models[0])?.name;
   return (
     <div className="stack">
       <section>
         <div className="between">
-          <h2>{exp?.name || "Лаборатория нейросетей"}</h2>
-          <button
-            className="primary"
-            onClick={() => go(env.models.length ? "Обучение" : "Конструктор")}
-          >
-            {env.models.length ? "Настроить обучение" : "Создать нейросеть"}
-            <ArrowRight size={16} />
-          </button>
-        </div>
-        <Figures
-          values={
-            exp
-              ? {
-                  "Завершено эпох": exp.epochs,
-                  Забеги: exp.runs,
-                  "Полных поколений": exp.test ? "—" : gens.length,
-                  "Лучшая дистанция, пкс": train.length
-                    ? train.reduce((v, r) => Math.max(v, r.counts.pixel), 0)
-                    : null,
-                }
-              : {
-                  Модели: env.models.length,
-                  "Старты обучения": env.train.length,
-                  Валидация: env.validation.length,
-                  "Тестовые карты": env.test.length,
-                }
-          }
-        />
-      </section>
-      {train.length ? (
-        <>
-          <Trend rows={train} open={open} />
-          <section>
-            <div className="between">
-              <h2>Последние забеги</h2>
-              <button onClick={() => go("Забеги")}>Все забеги</button>
-            </div>
-            {rows
-              .slice(-5)
-              .reverse()
-              .map((r) => (
-                <div key={r.id} className="between">
-                  <button className="link" onClick={() => open(r)}>
-                    Эпоха {r.epoch} · {r.start}
-                  </button>
-                  <span>
-                    {r.counts.pixel} пкс · оценка {fmt(r.fitness)}
-                  </span>
-                </div>
-              ))}
-          </section>
-        </>
-      ) : (
-        <div className="pair">
-          <section>
-            <h2>Подготовка к обучению</h2>
-            {checks.map(([ok, name, hint]) => (
-              <div className="inline setupRow" key={name}>
-                {ok ? (
-                  <CheckCircle2 size={19} color="#10856c" />
-                ) : (
-                  <Circle size={19} color="#9ba5b2" />
-                )}
-                <div>
-                  <b>{name}</b>
-                  <p>{hint}</p>
-                </div>
-              </div>
-            ))}
-            <button onClick={() => go("Настройки")}>
-              Как подготовить файлы
+          <h2>
+            {exp
+              ? exp.test
+                ? "Общий тест · " + exp.models.length + " моделей"
+                : name
+              : "Сравнение моделей"}
+          </h2>
+          <div className="tools">
+            {exp && (
+              <button onClick={() => go("Забеги")}>
+                <Film size={16} />
+                Забеги
+              </button>
+            )}
+            {exp && (
+              <button onClick={() => go("Аналитика")}>
+                <ChartSpline size={16} />
+                Подробная статистика
+              </button>
+            )}
+            <button
+              className="primary"
+              onClick={() => {
+                if (exp?.test) setChosen(exp.models);
+                go("Сравнение моделей");
+              }}
+            >
+              <Columns2 size={16} />
+              Сравнить модели
             </button>
-          </section>
-          <section>
-            <h2>Первая серия</h2>
-            <p>
-              Начните с PixelCNN v2 или соберите свою архитектуру. Сохраните
-              модель, выберите карты и укажите число эпох за запуск.
-            </p>
-            <p>
-              При популяции из 32 сетей можно запустить сначала 10 эпох, а затем
-              добавить 22. Отбор произойдёт после завершения поколения.
-            </p>
-            <div className="tools">
-              <button onClick={() => go("Мои модели")}>Мои модели</button>
-              <a href="?legacy">Открыть старые серии</a>
-            </div>
-          </section>
+          </div>
+        </div>
+        {exp ? (
+          <Figures
+            values={{
+              [exp.test ? "Проверено моделей" : "Завершено эпох"]: exp.epochs,
+              Забеги: exp.runs,
+              "Лучшая дистанция, пкс": best?.counts.pixel,
+              Финиши: attempts.filter((r) => r.reason === "goal").length,
+              "Средняя оценка": attempts.length
+                ? attempts.reduce((a, r) => a + r.fitness, 0) / attempts.length
+                : null,
+            }}
+          />
+        ) : (
+          <p>
+            Здесь появятся записи и статистика. Запустите обучение или выберите
+            несколько моделей для общего теста.
+          </p>
+        )}
+      </section>
+      {exp && (
+        <div className="resultsBody">
+          <Gallery {...props} />
+          {best && <Trend rows={attempts} open={open} />}
         </div>
       )}
     </div>
   );
 }
-function Experiments({
-  env,
-  exp,
-  select,
-  batch,
-  setBatch,
-  busy,
-  launch,
-  go,
-  setCfg,
-  setModel,
-  rows,
-  open,
-}) {
+
+function Experiments(props) {
+  const {
+    env,
+    exp,
+    select,
+    batch,
+    setBatch,
+    busy,
+    launch,
+    go,
+    setCfg,
+    setModel,
+    rows,
+    open,
+  } = props;
+  if (!exp) return <Training {...props} />;
   const leader = rows.find((r) => r.epoch === exp.best?.winner);
   return (
     <div className="stack">
       <section>
-        <h2>{exp.name}</h2>
+        <div className="between">
+          <h2>{exp.name}</h2>
+          <button onClick={() => go("Новый эксперимент")}>
+            <Plus size={16} />
+            Новый эксперимент
+          </button>
+        </div>
         <Figures
           values={{
             Эпохи: exp.epochs,
@@ -266,13 +253,13 @@ function Experiments({
               Лидер · эпоха {leader.epoch}
             </button>
           )}
-          <button onClick={() => go("Забеги")}>Открыть забеги</button>
+          <button onClick={() => go("Результаты")}>Результаты и видео</button>
           {!exp.test && (
             <button
               onClick={() => {
                 setCfg(exp.cfg);
                 setModel(exp.models[0]);
-                go("Обучение");
+                go("Новый эксперимент");
               }}
             >
               Повторить настройки
@@ -301,71 +288,34 @@ function Experiments({
         </details>
       </section>
       <section>
-        <h2>Все эксперименты</h2>
-        {env.experiments.map((x) => (
-          <div className="between" key={x.id}>
-            <button className="link" onClick={() => select(x.id)}>
-              {x.name}
-            </button>
-            <small>
-              {x.test ? "Тест" : "Обучение"} · {x.runs} забегов ·{" "}
-              {new Date(x.created).toLocaleString("ru")}
-            </small>
-          </div>
-        ))}
+        <details>
+          <summary>Все эксперименты · {env.experiments.length}</summary>
+          {env.experiments.map((x) => (
+            <div className="between" key={x.id}>
+              <button className="link" onClick={() => select(x.id)}>
+                {x.name}
+              </button>
+              <small>
+                {x.test ? "Тест" : "Обучение"} · {x.runs} забегов ·{" "}
+                {new Date(x.created).toLocaleString("ru")}
+              </small>
+            </div>
+          ))}
+        </details>
       </section>
     </div>
   );
 }
-function SettingsView(props) {
-  return (
-    <div className="stack">
-      <Storage {...props} />
-      <button
-        onClick={() => {
-          localStorage.setItem(
-            "lab-storage",
-            JSON.stringify({
-              record: props.cfg.record,
-              checkpoint: props.cfg.checkpoint,
-            }),
-          );
-          props.go("Обучение");
-        }}
-      >
-        Сохранить настройки в браузере
-      </button>
-      <section>
-        <h2>Файлы игры и сохранения</h2>
-        <p>
-          Поместите свою игру .sfc или .smc в game/. В Snes9x 1.63 откройте
-          горизонтальный уровень, отпустите кнопки и сохранитесь без паузы в
-          свободный слот. Скопируйте файлы .000–.009 из Saves. Не используйте
-          .srm.
-        </p>
-        <p>
-          Для обучения подходят game/train и game/levels. В game/train/yoshi
-          полезны три старта — перед Йоши, верхом у ягод и перед длинной прямой.
-          Оставьте другие карты для game/validation и отдельный набор для
-          game/test.
-        </p>
-        <p>
-          Локальные данные находятся в logs/lab. Для резервного копирования
-          остановите сервер и скопируйте папку целиком. Старые серии доступны в
-          Legacy Evolution.
-        </p>
-      </section>
-    </div>
-  );
-}
+
 export function Lab({ Logo }) {
   const [env, update] = useState(),
-    [page, go] = useState("Обзор"),
+    [page, changePage] = useState("Модели"),
     [error, fail] = useState(""),
     [status, notify] = useState(""),
     [sending, wait] = useState(false);
   const [cfg, setCfg] = useState(),
     [a, setA] = useState(),
+    [draft, setDraft] = useState({}),
     [batch, setBatch] = useState(32),
     [model, setModel] = useState(""),
     [chosen, setChosen] = useState([]);
@@ -375,6 +325,11 @@ export function Lab({ Logo }) {
     [requested, request] = useState(null);
   const current = useRef(null),
     notifier = useRef(null);
+  function go(target) {
+    changePage(target);
+    fail("");
+    window.scrollTo(0, 0);
+  }
   async function refresh() {
     const catalog = await api("lab/catalog");
     if (!current.current) {
@@ -388,7 +343,7 @@ export function Lab({ Logo }) {
       setCfg(cfg);
       setA(catalog.presets["PixelCNN v2"]);
       setModel(catalog.models.find((m) => !m.archived)?.id || "");
-      focus(catalog.experiments[0]?.id || "");
+      focus(catalog.job.id || catalog.experiments[0]?.id || "");
     }
     current.current = catalog;
     update(catalog);
@@ -412,10 +367,16 @@ export function Lab({ Logo }) {
     };
   }, []);
   const exp = env?.experiments.find((e) => e.id === id);
+  const needsHistory = [
+    "Обучение",
+    "Забеги",
+    "Аналитика",
+    "Результаты",
+  ].includes(page);
   const rows = history.id === id ? history.rows : [],
     gens = history.id === id ? history.generations : [];
   useEffect(() => {
-    if (!exp) return;
+    if (!exp || !needsHistory) return;
     let valid = true;
     async function read() {
       let list = rows,
@@ -436,16 +397,17 @@ export function Lab({ Logo }) {
     return () => {
       valid = false;
     };
-  }, [id, exp?.runs, exp?.epochs, exp?.state.generation]);
+  }, [id, needsHistory, exp?.runs, exp?.epochs, exp?.state.generation]);
   useEffect(() => {
-    if (requested && rows.length) {
-      setRun(
-        rows.find((r) => r.epoch === requested || r.id === requested)?.id || "",
-      );
-      request(null);
+    if (requested) {
+      const row = rows.find((r) => r.epoch === requested || r.id === requested);
+      if (row || rows.length >= exp?.runs) {
+        setRun(row?.id || "");
+        request(null);
+      }
     }
-  }, [rows, requested]);
-  function select(key, target = "Эксперименты", epoch = null) {
+  }, [rows, requested, exp?.runs]);
+  function select(key, target = "Обучение", epoch = null) {
     focus(key);
     go(target);
     setRun("");
@@ -455,7 +417,6 @@ export function Lab({ Logo }) {
     if (r) {
       setRun(r.id);
       go("Забеги");
-      window.scrollTo(0, 0);
     }
   }
   async function act(route, body, then) {
@@ -480,7 +441,7 @@ export function Lab({ Logo }) {
   }
   function launch(route, body) {
     act(route, body, (r) =>
-      select(r.id, route === "test" ? "Забеги" : "Эксперименты"),
+      select(r.id, route === "test" ? "Результаты" : "Обучение"),
     );
   }
   const busy = !!env?.job.running || env?.busy || sending;
@@ -498,6 +459,8 @@ export function Lab({ Logo }) {
     select,
     a,
     setA,
+    draft,
+    setDraft,
     cfg,
     setCfg,
     batch,
@@ -509,57 +472,79 @@ export function Lab({ Logo }) {
     run,
     pinRun: setRun,
   };
-  const requires = ["Эксперименты", "Забеги", "Аналитика", "Веса"].includes(
-    page,
-  );
-  const Component = {
-    Обзор: Overview,
-    "Мои модели": Library,
-    Конструктор: Builder,
-    Обучение: Training,
-    "Программы обучения": Training,
-    Эксперименты: Experiments,
-    Забеги: Runs,
-    Аналитика: Analytics,
-    "Сравнение моделей": Compare,
-    Тестирование: Test,
-    Веса: WeightHistory,
-    Настройки: SettingsView,
-  }[page];
+  const Component = views[page];
+  const back = parent[page];
+  const active = parent[back] || back || page;
+  const requires = ["Забеги", "Аналитика", "Веса"].includes(page);
   return (
     <div className="lab">
-      <div className="rail">
-        <Logo />
-        <div className="links">
-          {Object.entries(pages).map(([k, Icon]) => (
-            <button
-              key={k}
-              className={page === k ? "selected" : ""}
-              onClick={() => {
-                go(k);
-                window.scrollTo(0, 0);
-                fail("");
-              }}
-            >
-              <Icon size={17} />
-              {k}
+      <header>
+        <div className="labbar">
+          <Logo />
+          <nav className="links" aria-label="Разделы">
+            {Object.entries(pages).map(([k, Icon]) => (
+              <button
+                key={k}
+                className={active === k ? "here" : ""}
+                aria-current={active === k ? "page" : undefined}
+                onClick={() => go(k)}
+              >
+                <Icon size={17} />
+                {k}
+              </button>
+            ))}
+          </nav>
+          {env?.job.running && env.job.id ? (
+            <button className="bare server" onClick={() => select(env.job.id)}>
+              <i />
+              {env.job.paused ? "На паузе" : "В работе"} ·{" "}
+              {env.experiments.find((e) => e.id === env.job.id)?.epochs ?? 0} /{" "}
+              {env.job.target}
             </button>
-          ))}
+          ) : (
+            <span className="server">
+              <i />
+              {env?.job.running ? "В работе" : "Локально"}
+            </span>
+          )}
         </div>
-        <a href="?legacy">Legacy Evolution</a>
-      </div>
+      </header>
       <main>
         <div className="between topLab">
-          <h1>{page === "Конструктор" ? "Конструктор нейросетей" : page}</h1>
-          {env?.experiments.length > 0 && (requires || page === "Обзор") ? (
-            <Field
-              label="Эксперимент"
-              value={id}
-              options={options(env.experiments)}
-              onChange={(key) => select(key, page)}
-            />
-          ) : (
-            <small>Локальный сервер · 127.0.0.1</small>
+          <div>
+            {back && (
+              <button className="bare back" onClick={() => go(back)}>
+                <ChevronLeft size={15} />
+                {back}
+              </button>
+            )}
+            <h1>{page === "Модели" ? "Мои модели" : page}</h1>
+          </div>
+          {env?.experiments.length > 0 &&
+            (requires || page === "Обучение" || page === "Результаты") && (
+              <div className="tools">
+                {page === "Аналитика" && !exp?.test && (
+                  <button onClick={() => go("Веса")}>История весов</button>
+                )}
+                <Field
+                  label="Эксперимент"
+                  value={id}
+                  options={options(env.experiments)}
+                  onChange={(key) => select(key, page)}
+                />
+              </div>
+            )}
+          {page === "Модели" && env?.models.length > 0 && (
+            <button
+              className="primary"
+              onClick={() => {
+                setDraft({});
+                go("Новая модель");
+              }}
+            >
+              <Plus size={17} />
+              Новая модель
+            </button>
           )}
         </div>
         {error && (
@@ -576,22 +561,21 @@ export function Lab({ Logo }) {
           <>
             <Job {...props} />
             {requires && !exp ? (
-              <section>
-                <h2>Выберите эксперимент</h2>
-                <p>
-                  Запустите обучение или тестирование, чтобы увидеть результаты.
-                </p>
-                <button onClick={() => go("Обучение")}>
-                  Настроить обучение
-                </button>
-              </section>
+              <p>Выберите эксперимент.</p>
             ) : (
-              <Component key={requires ? id : undefined} {...props} />
+              <Component
+                key={requires || page === "Результаты" ? id : page}
+                {...props}
+              />
             )}
           </>
         ) : (
           <p>Подключение…</p>
         )}
+        <footer className="between">
+          <span>marioML</span>
+          <a href="?legacy">Прежние серии · Legacy Evolution</a>
+        </footer>
       </main>
     </div>
   );

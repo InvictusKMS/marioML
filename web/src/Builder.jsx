@@ -240,7 +240,7 @@ export function Builder({ env, a, setA, act, go }) {
               }}
             />
             <Field
-              label="Название"
+              label="Название схемы"
               value={name}
               type="text"
               onChange={setName}
@@ -353,7 +353,7 @@ export function Builder({ env, a, setA, act, go }) {
             <button
               disabled={!info?.layers}
               className="primary"
-              onClick={() => go("Мои модели", true)}
+              onClick={() => go("Новая модель")}
             >
               Создать модель
             </button>

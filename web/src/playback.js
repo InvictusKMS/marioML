@@ -7,8 +7,9 @@ const KEEP_PREVIOUS = 12;
 
 // The server sends a complete input stack at the start of each range, then
 // just the newest observation. A seek always starts an independent range.
-async function readRange(id, start, count, signal, accept) {
-  const response = await fetch(url("lab/playback", { id, start, count }), {
+async function readRange(id, comparison, start, count, stride, signal, accept) {
+  const route = comparison ? "lab/comparison" : "lab/playback";
+  const response = await fetch(url(route, { id, start, count, stride }), {
     signal,
   });
   if (!response.ok) throw new Error((await response.json()).error);
@@ -16,7 +17,9 @@ async function readRange(id, start, count, signal, accept) {
   const decoder = new TextDecoder();
   let pending = "",
     expected = start,
-    inputs;
+    inputs,
+    graph,
+    tracks;
   try {
     while (!signal.aborted) {
       const { value, done } = await reader.read();
@@ -30,11 +33,27 @@ async function readRange(id, start, count, signal, accept) {
         if (packet.error) throw new Error(packet.error);
         if (packet.frame !== expected || expected >= start + count)
           throw new Error("Нарушен порядок кадров записи.");
-        const step = packet.step;
-        inputs = inputs ? [...inputs.slice(1), ...step.inputs] : step.inputs;
-        step.inputs = inputs;
+        if (comparison) {
+          // Finished runs hold their final image and decision. Each range
+          // starts independently, including a seek past a short run's end.
+          tracks = packet.tracks.map((v, i) => {
+            if (!v) return tracks[i];
+            v.graph ??= tracks[i].graph;
+            return v;
+          });
+          packet.tracks = tracks;
+        } else {
+          graph ??= packet.graph;
+          packet.graph = graph;
+          const step = packet.step;
+          inputs = inputs ? [...inputs.slice(1), ...step.inputs] : step.inputs;
+          step.inputs = inputs;
+        }
         accept(packet);
-        expected++;
+        expected =
+          packet.frame === start + count - 1
+            ? packet.frame + 1
+            : Math.min(packet.frame + stride, start + count - 1);
       }
     }
     if (expected !== start + count)
@@ -46,7 +65,7 @@ async function readRange(id, start, count, signal, accept) {
 
 // One buffer per mounted player. Polling the job and the history cannot
 // invalidate the decoder, reset the clock or replace the displayed frame.
-function createPlayback(id, length, present, setPlaying, fail) {
+function createPlayback(id, length, comparison, present, setPlaying, fail) {
   const buffer = new Map();
   let cursor = 0,
     end = 0,
@@ -71,14 +90,26 @@ function createPlayback(id, length, present, setPlaying, fail) {
     if (request || end >= length || end - cursor >= ahead) return;
     const ctrl = new AbortController();
     request = ctrl;
-    const count = Math.min(length - end, BATCH);
+    const count = Math.min(length - end, comparison && !playing ? 1 : BATCH);
     try {
-      await readRange(id, end, count, ctrl.signal, (packet) => {
-        if (ctrl.signal.aborted) return;
-        buffer.set(packet.frame, packet);
-        end = packet.frame + 1;
-        if (packet.frame === cursor) present(packet);
-      });
+      // At normal speed a row of 6–10 thumbnails gets 15 updates/s.
+      // Pausing and stepping still access every original frame.
+      const stride =
+        comparison && playing && speed >= 1 && id.split(",").length > 5 ? 2 : 1;
+      await readRange(
+        id,
+        comparison,
+        end,
+        count,
+        stride,
+        ctrl.signal,
+        (packet) => {
+          if (ctrl.signal.aborted) return;
+          buffer.set(packet.frame, packet);
+          end = packet.frame + 1;
+          if (packet.frame === cursor) present(packet);
+        },
+      );
     } catch (error) {
       if (ctrl.signal.aborted) return;
       ctrl.abort();
@@ -109,19 +140,31 @@ function createPlayback(id, length, present, setPlaying, fail) {
   function tick(now) {
     if (!playing) return;
     // Faster playback needs more headroom for the next disk seek.
-    const runway = Math.ceil(FPS * speed * (speed > 1 ? 1.25 : 0.8));
+    const runway = comparison
+      ? 8
+      : Math.ceil(FPS * speed * (speed > 1 ? 1.25 : 0.8));
     if (!clock && (end - cursor >= runway || end === length))
       clock = { time: now, frame: cursor };
     if (clock) {
-      const next = Math.min(
-        length - 1,
-        clock.frame +
-          Math.floor((Math.max(0, now - clock.time) * FPS * speed) / 1000),
-      );
-      if (next > cursor && end > cursor + 1) display(Math.min(end - 1, next));
+      // Let a CPU-bound comparison follow the available frames smoothly.
+      // Restarting the full buffer countdown at every underrun causes pauses.
+      const progress = (Math.max(0, now - clock.time) * FPS * speed) / 1000;
+      const pace =
+        comparison && end < length
+          ? Math.min(1, 0.7 + (end - cursor - 1) / 12)
+          : 1;
+      clock.frame = Math.min(length - 1, clock.frame + progress * pace);
+      clock.time = now;
+      const next = Math.floor(clock.frame);
+      let target = Math.min(end - 1, next);
+      while (target > cursor && !buffer.has(target)) target--;
+      if (target > cursor) display(target);
       // On a slow disk keep the last verified frame and its activations on
       // screen. Resume from it without jumping ahead by the wait duration.
-      if (next >= end) clock = null;
+      if (next >= end) {
+        if (comparison) clock.frame = cursor;
+        else clock = null;
+      }
     }
     if (cursor === length - 1 && buffer.has(cursor)) return pause();
     fill();
@@ -169,7 +212,7 @@ function createPlayback(id, length, present, setPlaying, fail) {
   };
 }
 
-export function usePlayback({ id, frames }) {
+export function usePlayback({ id, frames, comparison = false }) {
   const player = useRef(null);
   const [packet, show] = useState(null),
     [pos, setPos] = useState(0);
@@ -179,6 +222,7 @@ export function usePlayback({ id, frames }) {
     const instance = createPlayback(
       id,
       frames,
+      comparison,
       (v) => {
         show(v);
         setPos(v.frame);
@@ -189,7 +233,7 @@ export function usePlayback({ id, frames }) {
     player.current = instance;
     instance.start();
     return instance.dispose;
-  }, [id, frames]);
+  }, [id, frames, comparison]);
   return {
     packet,
     pos,

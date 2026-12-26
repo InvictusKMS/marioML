@@ -62,17 +62,25 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
             url = f"http://127.0.0.1:{srv.server_port}/"
             page.goto(url)
             page.wait_for_selector(".stack")
-            goto("Конструктор")
+            assert page.locator(".links button").all_text_contents() == [
+                "Модели",
+                "Обучение",
+                "Результаты",
+            ]
+            field("Название").fill("Контрольная сеть")
+            button("Настроить слои")
             field("Шаблон или сохранённая сеть").select_option("Recurrent")
             page.wait_for_timeout(320)
             button("Сохранить")
             button("Создать модель")
+            assert field("Название").input_value() == "Контрольная сеть"
             button("Создать модель")
             with page.expect_download() as info:
                 page.get_by_text("Экспорт NPZ").click()
             assert service.Network.load(info.value.path()).a["memory"] == 16
-            button("Новый эксперимент")
+            button("Обучить")
             field("Эпох за запуск").fill("2")
+            page.get_by_text("Программа, награды и дополнительные настройки").click()
             field("Элита").fill("1")
             field("Скрещивание").fill("1")
             for k in ["Слабая мутация", "Сильная мутация", "Случайные"]:
@@ -86,25 +94,34 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
             button("Продолжить обучение")
             page.get_by_text("Эпохи 3 / 3", exact=False).first.wait_for()
             assert studio.lab.store.all("experiment")[0]["epochs"] == 3
-            goto("Аналитика")
+            goto("Результаты")
+            button("Подробная статистика")
             page.get_by_text("Навыки модели").wait_for()
-            goto("Веса")
+            button("История весов")
             page.locator(".plot").wait_for()
-            goto("Забеги")
+            goto("Результаты")
+            button("Забеги")
             page.wait_for_selector(".screen img")
+            assert page.locator(".network .observation img").count() == 4
+            assert page.locator(".network .unit").count() == 12 + 16 + 24 + 16
+            assert page.locator(".network .output").count() == 4
             button("+1")
             button("Показать цвет")
             button("Создать MP4 со схемой")
             page.get_by_text("Скачать MP4").first.wait_for(timeout=15000)
-            goto("Сравнение моделей")
+            goto("Результаты")
+            button("Сравнить модели")
             for box in page.locator("main .checks input").all():
                 box.check()
             page.wait_for_timeout(500)
             button("Общий тест")
             button("Протестировать модель")
-            page.wait_for_selector(".screen img", timeout=12000)
-            goto("Сравнение моделей")
+            page.wait_for_selector(".clip .screen img", timeout=12000)
+            goto("Результаты")
+            button("Сравнить модели")
             field("Условия измерений").select_option(index=1)
+            button("Смотреть вместе")
+            page.wait_for_selector(".clip .screen img")
             page.wait_for_timeout(400)
             page.set_viewport_size({"width": 390, "height": 844})
             for name in page.locator(".links button").all_text_contents():
