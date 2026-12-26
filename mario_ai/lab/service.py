@@ -12,6 +12,7 @@ from mario_ai.env.snes import Snes, default_core
 from mario_ai.training.session import leader_weights
 from train import STATES, digest
 
+from .compare import compare
 from .engine import Engine, experiment
 from .inspect import frames, render
 from .network import PRESETS, Network, check, integer, plan
@@ -93,6 +94,8 @@ class Service:
 
     def post(self, route, b):
         s = self.store
+        if route == "compare":
+            return compare(s, b["ids"], b.get("test"))
         if route == "plan":
             return plan(b)
         if route == "architecture":

@@ -184,3 +184,19 @@ def test_service(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         lab.post("resume", dict(task, batch=1))
     assert LEVELS[3] not in studio.catalog()["states"]
+
+
+def test_comparison(tmp_path):
+    from mario_ai.lab.compare import compare
+
+    store, exp = setup(tmp_path)
+    Engine(store, exp, Fake(), LEVELS).run(4)
+    ids = [m["id"] for m in store.all("model")]
+    results = compare(store, ids, None)
+    assert results[0]["runs"] and all(r["fitness"] is None for r in results)
+    test = experiment(
+        store, "Тест", ids, dict(CFG, stages=[dict(STAGE, levels=LEVELS)]), {}, True
+    )
+    Engine(store, test, Fake(), LEVELS).run(3)
+    results = compare(store, ids, test["id"])
+    assert all(r["unseen"]["n"] == 1 and r["fitness"] is not None for r in results)
