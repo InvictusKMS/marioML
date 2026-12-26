@@ -86,7 +86,11 @@ class Service:
             return {"ready": s.file(s.run(key)["id"], ".mp4").is_file()}
         if route == "comparison":
             return comparison_packets(
-                s, key.split(","), int(q["start"]), int(q["count"])
+                s,
+                key.split(","),
+                int(q["start"]),
+                int(q["count"]),
+                int(q.get("stride", 1)),
             )
         if route == "playback":
             return packets(

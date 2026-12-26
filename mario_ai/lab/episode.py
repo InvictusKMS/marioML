@@ -27,7 +27,7 @@ def layout(net):
     )
 
 
-def episode(game, net, stage, stall, path, live, control=lambda: None):
+def episode(game, net, stage, stall, path, live, control=lambda: None, preview=None):
     net.reset()
     _, state = game.reset()
     events = Events(state)
@@ -72,7 +72,7 @@ def episode(game, net, stage, stall, path, live, control=lambda: None):
                 entry["memory"] = net.memory
                 entry["crc"] = zlib.crc32(pixels.tobytes())
             start = perf_counter()
-            layers, _, scores = net.trace(pixels)
+            layers, h, scores = net.trace(pixels)
             elapsed += perf_counter() - start
             actions = net.actions(scores, index)
             pressed.update(actions)
@@ -80,12 +80,26 @@ def episode(game, net, stage, stall, path, live, control=lambda: None):
                 means[k] += float(v.mean())
             means["buttons"] += float(scores.mean())
             old = events.counts["pixel"]
+            # Some emulators reuse the RGB buffer on the next tick.
+            picture = rgb.copy() if preview else None
             state = game.play_keys(actions, events.tick)
             if path:
                 entry["keys"] = [k in actions for k in net.buttons]
                 entry["scores"] = scores
                 entry["distance"] = events.counts["pixel"]
                 out.write(entry.tobytes())
+                if preview:
+                    preview.capture(
+                        index,
+                        net,
+                        picture,
+                        stack,
+                        layers,
+                        h,
+                        scores,
+                        actions,
+                        events.counts["pixel"],
+                    )
             if index % 10 == 0 or state.finish_reason:
                 live(index + 1, net.memory.tolist(), events.counts["pixel"], actions)
             if state.finish_reason:

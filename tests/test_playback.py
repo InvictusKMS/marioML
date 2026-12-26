@@ -108,8 +108,8 @@ def test_milestones_across_batches_and_starts(tmp_path):
 def test_graph_order_and_grouped_contributions(tmp_path):
     import numpy as np
 
-    from mario_ai.lab.inspect import output_terms, topology
     from mario_ai.lab.network import PRESETS, Network
+    from mario_ai.lab.preview import output_terms, topology
 
     for changes, names in [
         (
@@ -159,16 +159,19 @@ def test_http_comparison_matches_decisions_and_freezes_shorter_run(tmp_path):
     reference = [frames(store, r, 0, r["frames"]) for r in same[:10]]
     with client(tmp_path) as conn:
 
-        def request(items, start=0):
+        def request(items, start=0, stride=1):
             keys = ",".join(r["id"] for r in items)
-            conn.request("GET", f"/api/lab/comparison?id={keys}&start={start}&count=60")
+            conn.request(
+                "GET",
+                f"/api/lab/comparison?id={keys}&start={start}&count=60&stride={stride}",
+            )
             return conn.getresponse()
 
-        for start in (0, 4):
-            response = request(same[:10], start)
+        for start, stride in ((0, 1), (4, 1), (0, 2), (1, 2)):
+            response = request(same[:10], start, stride)
             assert response.status == 200
             tracks = [None] * 10
-            for i in range(start, 6):
+            for i in [*range(start, 5, stride), 5]:
                 packet = json.loads(response.readline())
                 assert packet["frame"] == i and len(packet["tracks"]) == 10
                 for j, item in enumerate(packet["tracks"]):
@@ -195,3 +198,39 @@ def test_http_comparison_matches_decisions_and_freezes_shorter_run(tmp_path):
         for items in (same, rows[:2], same[:1] * 2):
             bad = request(items)
             assert bad.status == 400 and json.loads(bad.read())["error"]
+        # Damage only the second decision. Even at reduced preview frequency
+        # a mismatched decision must stop the stream before showing frame 3.
+        dtype = layout(Engine(store, exp, Fake(), LEVELS).load(2))
+        with store.file(same[1]["id"], ".bin").open("r+b") as log:
+            log.seek(dtype.itemsize)
+            log.write(bytes(dtype.itemsize))
+        response = request(same[:2], stride=2)
+        assert json.loads(response.readline())["frame"] == 0
+        assert "журнала" in json.loads(response.readline())["error"]
+
+
+def test_preview_matches_replay_and_survives_missing_cache(tmp_path, monkeypatch):
+    import pytest
+
+    from mario_ai.lab.inspect import preview_packets
+    from mario_ai.lab.preview import cached_range
+
+    store, row, dtype = record(tmp_path)
+    cached = cached_range(store, row, 1, 6, 2)
+    assert cached and [p["frame"] for p in cached] == [1, 3, 5]
+    assert cached == list(preview_packets(store, dict(row, preview=None), 1, 5, 2))
+    path = store.file(row["id"], ".preview")
+    path.write_bytes(b"broken")
+    assert cached_range(store, row, 1, 6, 2) is None
+    assert cached == list(preview_packets(store, row, 1, 5, 2))
+    store, row, dtype = record(tmp_path / "changed")
+    assert row["preview"]
+    with store.file(row["id"], ".bin").open("r+b") as out:
+        out.truncate(dtype.itemsize)
+    with pytest.raises(ValueError, match="журнала"):
+        list(preview_packets(store, row, 0, 6, 2))
+
+    monkeypatch.setattr("mario_ai.lab.preview.LIMIT", 1)
+    store, row, dtype = record(tmp_path / "small")
+    assert "preview" not in row
+    assert len(list(preview_packets(store, row, 0, 6, 1))) == 6

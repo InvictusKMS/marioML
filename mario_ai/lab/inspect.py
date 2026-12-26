@@ -17,6 +17,7 @@ from mario_ai.visualization import text
 
 from .episode import FPS, layout
 from .network import Network, check, integer, observe
+from .preview import cached_range, decision, topology
 
 
 def replay(store, row, start, stop):
@@ -26,7 +27,8 @@ def replay(store, row, start, stop):
     )
     net = Network.load(store.file(row["weights"]))
     path = store.file(row["id"], ".mkv")
-    video = cv2.VideoCapture(str(path))
+    # Ten parallel decoders should not each allocate a full CPU thread pool.
+    video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1])
     history = deque(maxlen=net.a["frames"])
     offset = max(0, start - history.maxlen + 1)
     dtype = layout(net)
@@ -127,57 +129,7 @@ def links(net, h, n):
     return result
 
 
-def topology(net):
-    """Strongest inbound weight groups per unit, in actual inference order.
-
-    Group input pixels by frame, convolutional activations by feature map and
-    the external weights of the three GRU gates by memory unit. Hidden edges
-    describe connectivity, not a decomposition of a nonlinear activation.
-    """
-    previous = net.a["frames"]
-    graph = []
-    for layer in net.info["layers"][1:-1]:
-        name = layer["name"]
-        size = layer["shape"][0]
-        weights = net.params[name + ".weight"]
-        if name == "gru":
-            weights = weights[:, :-size].reshape(3, size, -1).transpose(1, 0, 2)
-            weights = weights.reshape(size, 3, previous, -1).transpose(0, 2, 1, 3)
-        strength = np.abs(weights.reshape(size, previous, -1)).sum(axis=2)
-        n = min(previous, 4)
-        top = np.argpartition(-strength, n - 1, axis=1)[:, :n]
-        incoming = [
-            [int(j) for j in ids if strength[i, j] > 0] for i, ids in enumerate(top)
-        ]
-        graph.append(dict(name=name, incoming=incoming))
-        previous = size
-    return graph
-
-
-def signals(stack, layers):
-    # One value per input frame / filter. Dense and GRU values are in hidden.
-    return {
-        "input": [float(x.mean() / 255) for x in stack],
-        **{k: v.mean(axis=(1, 2)).tolist() for k, v in layers.items() if v.ndim == 3},
-    }
-
-
-def output_terms(net, h, groups):
-    """Exact signed contributions before the output bias, grouped like the graph."""
-    terms = (net.params["buttons.weight"] * h).reshape(len(net.buttons), groups, -1)
-    return terms.sum(axis=2) if terms.shape[2] > 1 else terms[:, :, 0]
-
-
-def preview_image(rgb):
-    if rgb.shape[1] > 192:
-        rgb = cv2.resize(rgb, (192, 144), interpolation=cv2.INTER_AREA)
-    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-    return base64.b64encode(
-        cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 88])[1]
-    ).decode()
-
-
-def packets(store, row, start, count, *, compact=False, preview=False):
+def packets(store, row, start, count, *, compact=False, preview=False, stride=1):
     """Keep one decoder open for the range. Only the first stack needs a prefix."""
     end = min(start + integer(count, 1, 60 if compact else 15), row["frames"])
 
@@ -188,48 +140,49 @@ def packets(store, row, start, count, *, compact=False, preview=False):
     for i, (net, rgb, stack, layers, h, scores, keys, distance) in enumerate(
         replay(store, row, start, end), start
     ):
-        groups = len(layers[next(reversed(layers))]) if layers else len(stack)
-        terms = output_terms(net, h, groups)
-        step = dict(
-            image=preview_image(rgb) if preview else png(rgb),
-            activity=signals(stack, layers),
-            hidden={k: v.tolist() for k, v in layers.items() if v.ndim == 1},
-            scores=scores.tolist(),
-            pressed=keys,
-            distance=distance,
+        # Still verify every decision (including recurrent transitions) in
+        # replay. A busy preview grid only needs to encode displayed samples.
+        if (i - start) % stride and i != end - 1:
+            continue
+        packet = decision(
+            i, net, rgb, stack, layers, h, scores, keys, distance, preview
         )
-        if preview:
-            # Keep the shared player light even with 2,048-unit layers.
-            top = np.argpartition(-abs(terms), min(4, groups) - 1, axis=1)[:, :4]
-            step["strongest"] = [
-                [[int(j), float(values[j])] for j in ids]
-                for values, ids in zip(terms, top)
-            ]
-        else:
+        if not preview:
             if inputs is None:
                 inputs = [encode_input(x) for x in stack]
             else:
                 inputs = inputs[1:] + [encode_input(stack[-1])]
-            step.update(
+            packet["step"].update(
+                image=png(rgb),
                 inputs=inputs[-1:] if compact and i > start else inputs,
                 maps={k: tiles(v) for k, v in layers.items() if v.ndim == 3},
                 edges=links(net, h, 64),
-                terms=terms.tolist(),
             )
-        packet = dict(frame=i, buttons=net.buttons, step=step)
-        if not preview:
             packet["bias"] = net.params["buttons.bias"].tolist()
         if i == start:
             packet["graph"] = topology(net)
         yield packet
 
 
-def comparison_packets(store, ids, start, count):
+def preview_packets(store, row, start, count, stride):
+    start = min(start, row["frames"] - 1)
+    end = min(start + count, row["frames"])
+    cached = cached_range(store, row, start, end, stride)
+    if cached is None:
+        yield from packets(
+            store, row, start, count, compact=True, preview=True, stride=stride
+        )
+    else:
+        yield from cached
+
+
+def comparison_packets(store, ids, start, count, stride=1):
     """One HTTP stream and a common decision index for up to ten recordings."""
     check(
         1 <= len(ids) <= 10 and len(set(ids)) == len(ids),
         "Выберите от 1 до 10 разных записей.",
     )
+    integer(stride, 1, 2)
     rows = [store.run(key) for key in ids]
     check(
         len({(r["exp"], r["split"], r["start"]) for r in rows}) == 1,
@@ -241,22 +194,16 @@ def comparison_packets(store, ids, start, count):
     with ExitStack() as stack:
         streams = [
             stack.enter_context(
-                closing(
-                    packets(
-                        store,
-                        row,
-                        min(start, row["frames"] - 1),
-                        count,
-                        compact=True,
-                        preview=True,
-                    )
-                )
+                closing(preview_packets(store, row, start, count, stride))
             )
             for row in rows
         ]
         # After a seek even finished tracks need their last verified frame.
         for index in range(start, stop):
-            yield dict(frame=index, tracks=[next(stream, None) for stream in streams])
+            if (index - start) % stride == 0 or index == stop - 1:
+                yield dict(
+                    frame=index, tracks=[next(stream, None) for stream in streams]
+                )
 
 
 def frames(store, row, start, count):

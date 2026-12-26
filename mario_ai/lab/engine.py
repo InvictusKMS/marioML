@@ -1,13 +1,17 @@
 """Одна транзакция на забег, границу эпохи и переход поколения."""
 
-from tempfile import TemporaryDirectory
+from contextlib import nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import numpy as np
+
 from mario_ai.training.storage import retry_locked
 
 from .episode import episode
 from .network import Network, integer
 from .population import individual, signature, size
+from .preview import Preview, preview_signature
 from .program import advance, initial, schedule
 from .store import dump, now, title, uid
 
@@ -127,20 +131,37 @@ class Engine:
 
         with TemporaryDirectory(dir=self.store.root, ignore_cleanup_errors=True) as tmp:
             staged = Path(tmp) / "run.mkv" if path else None
-            result = episode(
-                self.game,
-                self.load(epoch),
-                stage,
-                self.cfg["stall"],
-                staged,
-                report,
-                self.control,
+            cache = (
+                Preview(staged)
+                if staged and (milestone or split == "test")
+                else nullcontext()
             )
+            with cache as preview:
+                result = episode(
+                    self.game,
+                    self.load(epoch),
+                    stage,
+                    self.cfg["stall"],
+                    staged,
+                    report,
+                    self.control,
+                    preview=preview,
+                )
             if path:
                 for suffix in (".mkv", ".bin"):
                     retry_locked(
                         staged.with_suffix(suffix).replace, path.with_suffix(suffix)
                     )
+                if preview and preview.ready:
+                    try:
+                        retry_locked(preview.path.replace, path.with_suffix(".preview"))
+                        result["preview"] = preview_signature(
+                            path, self.store.file(candidate["weights"])
+                        )
+                    except OSError:
+                        self.live(
+                            message="Миниатюры недоступны. Сохранена полная запись."
+                        )
         row = dict(candidate, **result, id=key, exp=self.key, start=level, split=split)
         exp["runs"] += 1
         with self.store.db() as db:
