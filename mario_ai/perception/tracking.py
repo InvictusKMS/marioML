@@ -18,11 +18,21 @@ class GameState:
     red_berries: int = 0
     pink_berries: int = 0
     eating_berry: int = 0
+    riding: bool = False
+    power: int = 0
+    reserve: int = 0
+    sprites: int = 0
+    tongue: int = 0
 
     @classmethod
     def from_wram(cls, data: bytes) -> "GameState":
         # SMW Central RAM map. Offsets are relative to SNES bank $7E.
         return cls(
+            riding=bool(data[0x187A]) if len(data) > 0x187A else False,
+            power=data[0x19],
+            reserve=data[0xDC2],
+            sprites=int.from_bytes(data[0xCE:0xD1], "little"),
+            tongue=data[0x14A3] if len(data) > 0x14A3 else 0,
             mode=data[0x0100],
             animation=data[0x71],
             level=data[0x13BF],

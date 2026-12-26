@@ -201,6 +201,14 @@ class Snes:
         """Full framebuffer from the core, before grayscale and downsampling."""
         return cv2.cvtColor(self._pixels(), cv2.COLOR_BGR5652RGB)
 
+    def play_keys(self, keys, on_tick):
+        bits = dict(b=0, y=1, up=4, down=5, left=6, right=7, a=8, x=9, l=10, r=11)
+        keys = set(keys)
+        if {"left", "right"} <= keys or {"up", "down"} <= keys:
+            raise ValueError("Конфликт направлений.")
+        self.keys = sum(1 << bits[k] for k in keys)
+        return self._advance(None, on_tick)
+
     def step(self, buttons, *, on_frame=None):
         # Libretro joypad IDs for Right, Y, B, Left. Old recordings omit Left.
         if len(buttons) == 3:
@@ -211,6 +219,13 @@ class Snes:
         self.keys = sum(
             1 << bit for bit, down in zip((7, 1, 0, 6), buttons, strict=True) if down
         )
+        return self.image_after_step(on_frame)
+
+    def image_after_step(self, on_frame):
+        state = self._advance(on_frame, None)
+        return self.image(), state
+
+    def _advance(self, on_frame, on_tick):
         # NTSC uses 60 nominal ticks/s. PAL uses 50 (2, 2, 1 per 3 decisions).
         self.decision += 1
         ticks = 1 if self.pal and self.decision % 3 == 0 else 2
@@ -219,6 +234,8 @@ class Snes:
             if on_frame is not None:
                 on_frame(self.color_frame())
             state = self.state()
+            if on_tick:
+                on_tick(state)
             if state.finish_reason:
                 break
-        return self.image(), state
+        return state
