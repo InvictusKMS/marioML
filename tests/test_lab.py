@@ -71,3 +71,17 @@ def test_program():
     state, summary = advance(cfg, initial(), rows, 0.2)
     assert summary["passed"] and state["previous"] == [2, 1]
     assert [l for l, _, _ in schedule(cfg, state)] == ["b", "a"]
+
+
+def test_library(tmp_path):
+    import numpy as np
+    from mario_ai.lab.store import Store
+    from mario_ai.lab.network import Network, PRESETS
+
+    store = Store(tmp_path)
+    model = store.model(
+        "Проба", "Описание", Network.random(PRESETS["Small"], np.random.default_rng(2))
+    )
+    copy = store.model("Копия", "", weights=model["weights"])
+    assert copy["id"] != model["id"] and copy["a"] == model["a"]
+    assert Store(tmp_path).get("model", model["id"]) == model
